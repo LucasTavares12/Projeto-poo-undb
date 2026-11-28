@@ -1,3 +1,4 @@
+import { DuracaoDoAtendimento } from "./DuracaoDoAtendimento";
 import { Cliente } from "./Cliente";
 import { Pessoa } from "./Pessoa";
 import { Responsavel } from "./Responsavel";
@@ -160,19 +161,17 @@ export class Agendamento {
     return tratamento.getValorPara(this.formaDePagamento);
   }
 
-  /** Soma a duração (em minutos) de todos os tratamentos escolhidos. */
+  /** Duração do atendimento (em minutos), pela regra de DuracaoDoAtendimento. */
   public getDuracaoTotalMinutos(): number {
-    return this.tratamentos.reduce(
-      (total, tratamento) => total + tratamento.getDuracaoMinutos(),
-      0
+    return DuracaoDoAtendimento.calcular(
+      this.tratamentos.map((tratamento) => tratamento.getDuracaoMinutos())
     );
   }
 
-  /** Soma a quantidade de slots de 30min de todos os tratamentos escolhidos. */
+  /** Quantos slots de 30min o atendimento ocupa na agenda (mesma regra da duração). */
   public getQuantidadeSlots(): number {
-    return this.tratamentos.reduce(
-      (total, tratamento) => total + tratamento.getQuantidadeSlots(),
-      0
+    return DuracaoDoAtendimento.calcular(
+      this.tratamentos.map((tratamento) => tratamento.getQuantidadeSlots())
     );
   }
 

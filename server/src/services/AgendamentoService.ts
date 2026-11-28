@@ -1,3 +1,4 @@
+import { DuracaoDoAtendimento } from "../module/DuracaoDoAtendimento";
 import { Agendamento } from "../module/Agendamento";
 import { Cliente } from "../module/Cliente";
 import { Tratamento } from "../module/Tratamento";
@@ -261,6 +262,42 @@ export class AgendamentoService {
     );
   }
 
+  /** Até quantos dias à frente a lista de datas do cliente consulta de uma vez. */
+  public static readonly MAXIMO_DIAS_CONSULTADOS = 90;
+
+  /**
+   * Lista de datas da página do cliente: quantos horários livres cada dia tem, a partir de
+   * hoje, para os tratamentos escolhidos. Dia com 0 aparece como "sem horários" (ou fechado).
+   */
+  public async contarHorariosPorDia(
+    profissionalId: number,
+    tratamentoIds: number[],
+    dias: number,
+    peloCliente = false
+  ): Promise<{ data: string; horarios: number }[]> {
+    const tratamentos = await this.buscarTratamentos(tratamentoIds);
+    const quantidadeSlots = Math.max(1, this.somarSlots(tratamentos));
+    const hoje = DataAgenda.ler(RelogioClinica.hoje());
+    const total = Math.min(Math.max(1, dias), AgendamentoService.MAXIMO_DIAS_CONSULTADOS);
+    const datas = Array.from(
+      { length: total },
+      (_, indice) => new Date(hoje.getTime() + indice * 24 * 60 * 60 * 1000)
+    );
+    return Promise.all(
+      datas.map(async (data) => ({
+        data: DataAgenda.paraTexto(data),
+        horarios: (
+          await this.disponibilidadeService.listarHorariosDisponiveis(
+            profissionalId,
+            data,
+            quantidadeSlots,
+            { exigirAntecedencia: peloCliente }
+          )
+        ).length,
+      }))
+    );
+  }
+
   /** Usado pelo painel Kanban do admin ao arrastar um card para outra coluna. */
   public async moverStatus(
     id: number,
@@ -517,8 +554,11 @@ export class AgendamentoService {
   }
 
   /** Quantos slots de 30min seguidos o conjunto de tratamentos ocupa na agenda. */
+  /** Slots que os tratamentos ocupam juntos (regra de DuracaoDoAtendimento). */
   private somarSlots(tratamentos: Tratamento[]): number {
-    return tratamentos.reduce((total, tratamento) => total + tratamento.getQuantidadeSlots(), 0);
+    return DuracaoDoAtendimento.calcular(
+      tratamentos.map((tratamento) => tratamento.getQuantidadeSlots())
+    );
   }
 
   private async buscarTratamentos(ids: number[]): Promise<Tratamento[]> {

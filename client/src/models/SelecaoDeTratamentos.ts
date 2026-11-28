@@ -37,8 +37,18 @@ export class SelecaoDeTratamentos {
     );
   }
 
+  /**
+   * Duração do atendimento. Mesma regra do servidor (DuracaoDoAtendimento): dois tratamentos
+   * duram o tempo do mais demorado; a partir do terceiro, os outros somam. Na prática: soma
+   * tudo e tira o segundo mais demorado (1h + 30min + 30min = 1h30).
+   */
   public getDuracaoTotalMinutos(): number {
-    return this.tratamentos.reduce((total, tratamento) => total + tratamento.duracaoMinutos, 0);
+    const duracoes = this.tratamentos.map((tratamento) => tratamento.duracaoMinutos);
+    const total = duracoes.reduce((soma, duracao) => soma + duracao, 0);
+    if (duracoes.length < 2) {
+      return total;
+    }
+    return total - [...duracoes].sort((a, b) => b - a)[1];
   }
 
   public getNomes(): string[] {

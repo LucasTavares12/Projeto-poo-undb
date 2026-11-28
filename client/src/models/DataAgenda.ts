@@ -42,6 +42,11 @@ export class DataAgenda {
     return this.paraDate().getUTCDate();
   }
 
+  /** Número do dia da semana: 0 = domingo ... 6 = sábado. */
+  public getNumeroDoDiaDaSemana(): number {
+    return this.paraDate().getUTCDay();
+  }
+
   /** Dia da semana abreviado, sem ponto (ex: "seg"). */
   public getDiaDaSemanaCurto(): string {
     return DataAgenda.DIA_DA_SEMANA.format(this.paraDate()).replace(".", "");

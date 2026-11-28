@@ -41,6 +41,22 @@ export class AgendamentoService extends ApiClient {
     return this.get<string[]>(`/disponibilidade?${query.toString()}`);
   }
 
+  /** Quantos horários livres cada um dos próximos `dias` tem (a partir de hoje). */
+  public disponibilidadePorDia(
+    profissionalId: number,
+    tratamentoIds: number[],
+    dias: number
+  ): Promise<{ data: string; horarios: number }[]> {
+    const query = new URLSearchParams({
+      profissionalId: String(profissionalId),
+      tratamentoIds: tratamentoIds.join(","),
+      dias: String(dias),
+    });
+    return this.get<{ data: string; horarios: number }[]>(
+      `/disponibilidade/dias?${query.toString()}`
+    );
+  }
+
   public criar(dados: DadosNovoAgendamento): Promise<Agendamento> {
     return this.post<Agendamento>("/agendamentos", dados);
   }

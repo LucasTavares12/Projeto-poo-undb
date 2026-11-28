@@ -60,6 +60,30 @@ export class AgendamentoController extends Controlador {
     }
   }
 
+  /** Quantos horários livres cada um dos próximos dias tem (?profissionalId&tratamentoIds&dias). */
+  public async disponibilidadePorDia(req: Request, res: Response): Promise<void> {
+    try {
+      const profissionalId = this.lerId(req.query.profissionalId, "Escolha um profissional.");
+      const tratamentoIds = this.lerIds(
+        String(req.query.tratamentoIds || "")
+          .split(",")
+          .filter((valor) => valor.length > 0),
+        "Tratamento inválido."
+      );
+      const dias = Number(req.query.dias) || 60;
+      res.json(
+        await this.servico.contarHorariosPorDia(
+          profissionalId,
+          tratamentoIds,
+          dias,
+          !SessaoDaRequisicao.ehDaEquipe(res)
+        )
+      );
+    } catch (erro) {
+      this.responderErro(res, erro);
+    }
+  }
+
   private lerConsultaDeHorarios(req: Request) {
     return {
       profissionalId: this.lerId(req.query.profissionalId, "Escolha um profissional."),

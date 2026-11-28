@@ -38,7 +38,7 @@ export function SeletorFormaDePagamento({ valor, onEscolher, erro, totais }: Pro
       <legend>
         Como você prefere pagar? <span className="campo-obrigatorio">*</span>
       </legend>
-      <p className="pagamento-dica">O pagamento é feito no dia do atendimento, isso ajuda na agilidade.</p>
+      <p className="pagamento-dica">O pagamento é feito no dia, isso é apenas para agilizar o seu atendimento.</p>
       <div
         className={`pagamento-opcoes ${erro ? "invalido" : ""}`}
         role="radiogroup"

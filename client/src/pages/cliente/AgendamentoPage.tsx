@@ -35,6 +35,9 @@ import {
   IconeSetaEsquerda,
 } from "../../components/Icones";
 import { DiasSemAtendimento } from "../../models/DiasSemAtendimento";
+import { CalendarioDoCliente } from "../../models/CalendarioDoCliente";
+import { HorarioDeFuncionamento } from "../../models/HorarioDeFuncionamento";
+import { DIAS_NA_LISTA } from "../../components/cliente/SeletorData";
 import { SelecaoDeTratamentos } from "../../models/SelecaoDeTratamentos";
 import { Clinica } from "../../models/Clinica";
 import { QuemAgenda } from "../../models/QuemAgenda";
@@ -158,7 +161,41 @@ export function AgendamentoPage() {
   const diasSemAtendimento = new DiasSemAtendimento(
     bloqueios?.profissionalId === profissionalId ? bloqueios.periodos : []
   );
-  const dataEstaBloqueada = (dia: string) => diasSemAtendimento.estaFechado(dia);
+
+  // Quantos horários livres cada dia tem, para marcar na lista os dias sem horário.
+  const consultaDias =
+    profissionalId !== null && (modo !== "agendar" || tratamentoIds.length > 0)
+      ? `${profissionalId}|${tratamentoIds.join(",")}`
+      : null;
+  const [horariosPorDia, setHorariosPorDia] = useState<{
+    consulta: string;
+    dias: { data: string; horarios: number }[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (consultaDias === null || profissionalId === null || etapa !== "data") {
+      return;
+    }
+    let cancelado = false;
+    agendamentoService
+      .disponibilidadePorDia(profissionalId, tratamentoIds, DIAS_NA_LISTA)
+      .then((dias) => {
+        if (!cancelado) {
+          setHorariosPorDia({ consulta: consultaDias, dias });
+        }
+      })
+      // Sem a contagem, os dias aparecem normais; ao escolher, a lista de horários mostra se há vaga.
+      .catch(() => undefined);
+    return () => {
+      cancelado = true;
+    };
+  }, [consultaDias, profissionalId, tratamentoIds, etapa]);
+
+  const calendario = new CalendarioDoCliente(
+    HorarioDeFuncionamento.de(configuracoes?.horarioFuncionamento),
+    diasSemAtendimento,
+    horariosPorDia?.consulta === consultaDias ? horariosPorDia.dias : null
+  );
 
   // No "Agendar" os horários dependem dos serviços escolhidos; no "Ver horários", não.
   const consultaHorarios =
@@ -255,18 +292,24 @@ export function AgendamentoPage() {
     valorSemCredito,
   };
 
-  const etapas = ETAPAS_POR_MODO[modo === "agendar" ? "agendar" : "ver"];
+  // Com um profissional só, ele já vem escolhido: não faz sentido mostrar a etapa de escolha.
+  const temUmProfissional = profissionais.length === 1;
+  const etapas = ETAPAS_POR_MODO[modo === "agendar" ? "agendar" : "ver"].filter(
+    (etapaDoFluxo) => !(temUmProfissional && etapaDoFluxo === "profissional")
+  );
   const indiceEtapa = etapas.indexOf(etapa);
 
   const podeAvancar =
     (etapa === "profissional" && profissionalId !== null) ||
     (etapa === "servico" && tratamentoIds.length > 0) ||
-    (etapa === "data" && data !== "" && !dataEstaBloqueada(data)) ||
+    (etapa === "data" && data !== "" && calendario.podeEscolher(data)) ||
     (etapa === "horarios" && horarioInicio !== null);
 
   function iniciarFluxo(novoModo: "ver" | "agendar"): void {
     setModo(novoModo);
-    setEtapa("profissional");
+    setEtapa(ETAPAS_POR_MODO[novoModo].find(
+      (etapaDoFluxo) => !(temUmProfissional && etapaDoFluxo === "profissional")
+    )!);
     setErro(null);
   }
 
@@ -402,7 +445,7 @@ export function AgendamentoPage() {
               formaDePagamento={agendamentoConfirmado.formaDePagamento}
             />
             <p className="sucesso-dica">
-              Precisa mudar o horário ou cancelar? Use "Remarque ou cancele" na página inicial,
+              Precisa mudar o horário ou cancelar? Use "Meu Agendamento" na página inicial,
               com o telefone informado.
             </p>
           </div>
@@ -443,32 +486,36 @@ export function AgendamentoPage() {
               Ver Horários <IconeRelogio />
             </button>
           </div>
-          <p className="inicio-cancelar">
-            Já agendou e precisa mudar o horário ou cancelar?{" "}
-            <button
-              type="button"
-              className="botao-link"
-              onClick={() => {
-                setErro(null);
-                setModo("meus-agendamentos");
-              }}
-            >
-              Remarque ou cancele
-            </button>
-          </p>
+          <div className="inicio-meu-agendamento">
+            <p>Já tem um agendamento? Veja, remarque ou cancele por aqui.</p>
+            <div className="acoes-inicio">
+              <button
+                type="button"
+                className="botao-contorno"
+                onClick={() => {
+                  setErro(null);
+                  setModo("meus-agendamentos");
+                }}
+              >
+                Meu Agendamento <IconeCalendario />
+              </button>
+            </div>
+          </div>
           {configuracoes && <InfoDaClinica configuracoes={configuracoes} />}
         </section>
 
         <section className="como-funciona">
           <h2>Como funciona</h2>
           <div className="como-funciona-cartoes">
-            <article>
-              <span className="como-funciona-icone">
-                <IconePessoas tamanho={26} />
-              </span>
-              <h3>Escolha o Profissional</h3>
-              <p>Selecione o profissional que irá te atender.</p>
-            </article>
+            {!temUmProfissional && (
+              <article>
+                <span className="como-funciona-icone">
+                  <IconePessoas tamanho={26} />
+                </span>
+                <h3>Escolha o Profissional</h3>
+                <p>Selecione o profissional que irá te atender.</p>
+              </article>
+            )}
             <article>
               <span className="como-funciona-icone">
                 <IconeServico tamanho={26} />
@@ -555,7 +602,7 @@ export function AgendamentoPage() {
 
           {etapa === "data" && (
             <>
-              <SeletorData data={data} onSelecionar={setData} estaBloqueada={dataEstaBloqueada} />
+              <SeletorData data={data} onSelecionar={setData} calendario={calendario} />
             </>
           )}
 

@@ -120,10 +120,8 @@ export function MeusAgendamentos({ onVoltar }: Props) {
 
       <div className="passo-corpo">
         <p className="passo-dica">
-          Precisa mudar o dia ou não vai poder comparecer? Informe o telefone usado no agendamento
-          para encontrá-lo. Você pode remarcar para outro horário livre ou cancelar até{" "}
-          {Clinica.ANTECEDENCIA_MINIMA_HORAS} horas antes do horário marcado. Se agendou para
-          outras pessoas com o seu telefone, os horários delas também aparecem aqui.
+          Informe o telefone usado no agendamento. Remarque ou cancele até{" "}
+          {Clinica.ANTECEDENCIA_MINIMA_HORAS}h antes.
         </p>
 
         <form className="busca-agendamento" onSubmit={buscar}>
@@ -263,7 +261,7 @@ export function MeusAgendamentos({ onVoltar }: Props) {
                           setConfirmandoId(agendamento.id);
                         }}
                       >
-                        Cancelar
+                        Cancelar agendamento
                       </button>
                       <button
                         type="button"
@@ -276,7 +274,7 @@ export function MeusAgendamentos({ onVoltar }: Props) {
                           setRemarcandoId(agendamento.id);
                         }}
                       >
-                        <IconeCalendario tamanho={16} /> Remarcar
+                        <IconeCalendario tamanho={16} /> Remarcar agendamento
                       </button>
                     </div>
                   )}
