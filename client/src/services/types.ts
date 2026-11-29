@@ -42,6 +42,13 @@ export type StatusAgendamento = "AGENDADO" | "EM_ATENDIMENTO" | "FINALIZADO" | "
 /** Como o cliente pretende pagar (ver models/FormaDePagamento). */
 export type CodigoFormaDePagamento = "PIX" | "CARTAO_CREDITO" | "CARTAO_DEBITO" | "DINHEIRO";
 
+/** Outra pessoa que vem junto no mesmo horário (uma depois da outra). */
+export interface PessoaQueVemJunto {
+  agendamentoId: number;
+  nome: string;
+  horarioInicio: string;
+}
+
 export interface Agendamento {
   id: number;
   data: string;
@@ -62,6 +69,10 @@ export interface Agendamento {
   podeAlterarPeloSite?: boolean;
   /** Como o cliente pretende pagar (null = não informou). */
   formaDePagamento: CodigoFormaDePagamento | null;
+  /** Pessoas que vêm juntas: id do grupo (null = veio sozinha). */
+  grupoId?: number | null;
+  /** As outras pessoas do grupo, atendidas logo antes ou logo depois. */
+  vemJuntoCom?: PessoaQueVemJunto[];
   /** Só no Kanban: quantas vezes o cliente já faltou (com qualquer profissional). */
   faltasDoCliente?: number;
 }

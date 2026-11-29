@@ -60,8 +60,10 @@ CREATE TABLE `agendamentos` (
   `finalizado_em` datetime DEFAULT NULL,
   `responsavel_nome` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `forma_pagamento` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `grupo_id` int DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `cliente_id` (`cliente_id`),
+  KEY `idx_agendamento_grupo` (`grupo_id`),
   KEY `profissional_id` (`profissional_id`),
   CONSTRAINT `agendamentos_ibfk_1` FOREIGN KEY (`cliente_id`) REFERENCES `clientes` (`id`),
   CONSTRAINT `agendamentos_ibfk_2` FOREIGN KEY (`profissional_id`) REFERENCES `profissionais` (`id`)

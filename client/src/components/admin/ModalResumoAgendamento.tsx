@@ -1,5 +1,7 @@
 import { PessoasDoAgendamento } from "../../models/PessoasDoAgendamento";
-import { useEffect, useRef, useState } from "react";
+import { AtendimentoEmDupla } from "../../models/AtendimentoEmDupla";
+import type { AtendimentoDoPainel } from "../../models/AtendimentoEmDupla";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Agendamento } from "../../services/types";
 import { DataAgenda } from "../../models/DataAgenda";
@@ -49,12 +51,28 @@ export function ModalResumoAgendamento({
 }: Props) {
   const fechar = useRef<HTMLButtonElement>(null);
   const [salvandoPagamento, setSalvandoPagamento] = useState(false);
+  const dupla = (agendamento as AtendimentoDoPainel).dupla;
+  const nomes = AtendimentoEmDupla.nomes(agendamento);
+
+  /** Em dupla, o servidor devolve só a 1ª pessoa: mantém a dupla com o que mudou. */
+  function manterDupla(atualizado: Agendamento): Agendamento {
+    return dupla
+      ? {
+          ...agendamento,
+          formaDePagamento: atualizado.formaDePagamento,
+          lembreteEnviadoEm: atualizado.lembreteEnviadoEm,
+          agradecimentoEnviadoEm: atualizado.agradecimentoEnviadoEm,
+        }
+      : atualizado;
+  }
 
   /** O cliente mudou de ideia: grava a nova forma de pagamento na hora. */
   async function alterarFormaDePagamento(forma: CodigoFormaDePagamento | null): Promise<void> {
     setSalvandoPagamento(true);
     try {
-      onAtualizado(await agendamentoService.alterarFormaDePagamento(agendamento.id, forma));
+      onAtualizado(
+        manterDupla(await agendamentoService.alterarFormaDePagamento(agendamento.id, forma))
+      );
     } catch (erroRequisicao) {
       onErro((erroRequisicao as Error).message);
     } finally {
@@ -98,8 +116,9 @@ export function ModalResumoAgendamento({
         <header className="resumo-agendamento-topo">
           <span className="admin-avatar">{agendamento.cliente.nome.charAt(0).toUpperCase()}</span>
           <div>
-            <h2 id="resumo-agendamento-titulo">{agendamento.cliente.nome}</h2>
+            <h2 id="resumo-agendamento-titulo">{nomes}</h2>
             <span className={`ficha-etapa ${etapa.getClasse()}`}>{etapa.getNome()}</span>
+            {dupla && <span className="vem-junto-selo">Atendimento em dupla</span>}
           </div>
           <button
             ref={fechar}
@@ -164,21 +183,30 @@ export function ModalResumoAgendamento({
               <IconeBrilho tamanho={15} />
               {agendamento.tratamentos.length === 1 ? "Serviço" : "Serviços"}
             </h3>
-            <ul>
-              {agendamento.tratamentos.map((tratamento) => (
-                <li key={tratamento.id}>
-                  <span>
-                    {tratamento.nome}
-                    <small>{new Duracao(tratamento.duracaoMinutos).formatar()}</small>
-                  </span>
-                  <b>
-                    {new Dinheiro(
-                      SelecaoDeTratamentos.valorDe(tratamento, agendamento.formaDePagamento)
-                    ).formatar()}
-                  </b>
-                </li>
-              ))}
-            </ul>
+            {(dupla ?? [agendamento]).map((membro) => (
+              <Fragment key={membro.id}>
+                {dupla && (
+                  <p className="resumo-agendamento-pessoa">
+                    {membro.cliente.nome} · {membro.horarioInicio}
+                  </p>
+                )}
+                <ul>
+                  {membro.tratamentos.map((tratamento) => (
+                    <li key={tratamento.id}>
+                      <span>
+                        {tratamento.nome}
+                        <small>{new Duracao(tratamento.duracaoMinutos).formatar()}</small>
+                      </span>
+                      <b>
+                        {new Dinheiro(
+                          SelecaoDeTratamentos.valorDe(tratamento, agendamento.formaDePagamento)
+                        ).formatar()}
+                      </b>
+                    </li>
+                  ))}
+                </ul>
+              </Fragment>
+            ))}
             <p className="resumo-agendamento-total">
               <span>Total</span>
               <strong>{new Dinheiro(agendamento.valorTotal).formatar()}</strong>
@@ -189,7 +217,7 @@ export function ModalResumoAgendamento({
             <BotaoWhatsApp
               agendamento={agendamento}
               tipo={tipoDeMensagem}
-              onRegistrado={onAtualizado}
+              onRegistrado={(atualizado) => onAtualizado(manterDupla(atualizado))}
               onErro={onErro}
             />
           )}

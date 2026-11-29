@@ -8079,3 +8079,80 @@
     max-width: none;
   }
 }
+
+/* "É para duas pessoas?" no passo de serviços: discreto, para não parecer um serviço. */
+.vem-junto {
+  margin-top: 20px;
+}
+
+.vem-junto-opcao {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cliente-texto);
+  font-size: 13px;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.vem-junto-opcao:hover,
+.vem-junto.ativo .vem-junto-opcao {
+  opacity: 1;
+}
+
+.vem-junto-opcao input {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--principal);
+}
+
+.vem-junto-dica {
+  margin: 2px 0 0 20px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.vem-junto .passo-secao {
+  margin-top: 14px;
+}
+
+/* Meus agendamentos: as pessoas que vêm juntas, no mesmo cartão. */
+.agendamento-cliente-grupo {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--principal-claro);
+  color: var(--principal-escuro);
+  font-size: 14px;
+}
+
+/* Painel: atendimento em dupla ("Vem junto com Ana (14:30)"). */
+.vem-junto-selo {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-forte, var(--accent));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.agenda-bloco-dupla {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--cor-texto);
+}
+
+/* Resumo da agenda: nome e horário de cada pessoa da dupla, acima dos serviços dela. */
+.resumo-agendamento-pessoa {
+  margin: 10px 0 4px;
+  color: var(--text-h);
+  font-size: 13px;
+  font-weight: 700;
+}

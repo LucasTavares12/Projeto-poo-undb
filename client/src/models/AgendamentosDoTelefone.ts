@@ -55,11 +55,38 @@ export class AgendamentosDoTelefone {
     );
   }
 
-  /** Depois de cancelar: a lista sem aquele horário. */
+  /** As pessoas que vêm junto com este agendamento (ele incluído), na ordem de atendimento. */
+  public doGrupo(agendamento: Agendamento): Agendamento[] {
+    if (!agendamento.grupoId) {
+      return [agendamento];
+    }
+    return this.agendamentos.filter((item) => item.grupoId === agendamento.grupoId);
+  }
+
+  /**
+   * Os cartões da tela: um por horário, mas pessoas que vêm juntas ficam num cartão só
+   * (o da primeira que aparece).
+   */
+  public cartoes(pessoa: string | null): Agendamento[] {
+    const vistos = new Set<number>();
+    return this.de(pessoa).filter((agendamento) => {
+      if (!agendamento.grupoId) {
+        return true;
+      }
+      if (vistos.has(agendamento.grupoId)) {
+        return false;
+      }
+      vistos.add(agendamento.grupoId);
+      return true;
+    });
+  }
+
+  /** Depois de cancelar: a lista sem aquele horário (e sem quem vinha junto, que sai junto). */
   public sem(agendamento: Agendamento): AgendamentosDoTelefone {
+    const saem = new Set(this.doGrupo(agendamento).map((item) => item.id));
     return new AgendamentosDoTelefone(
       this.telefone,
-      this.agendamentos.filter((item) => item.id !== agendamento.id)
+      this.agendamentos.filter((item) => !saem.has(item.id))
     );
   }
 

@@ -17,8 +17,8 @@ import { ConfiguracaoRepository } from "../repositories/ConfiguracaoRepository";
  * horários que já passaram (dias anteriores ou mais cedo hoje) nunca aparecem.
  */
 export interface OpcoesDeDisponibilidade {
-  /** Agendamento que está sendo remarcado: os horários dele contam como livres. */
-  ignorarAgendamentoId?: number;
+  /** Agendamento(s) sendo remarcados (ex: duas pessoas que vêm juntas): os horários deles contam como livres. */
+  ignorarAgendamentoId?: number | number[];
   /** Página do cliente: só horários com a antecedência mínima. */
   exigirAntecedencia?: boolean;
 }
@@ -99,15 +99,18 @@ export class DisponibilidadeService {
   private async horariosOcupados(
     profissionalId: number,
     data: Date,
-    ignorarAgendamentoId?: number
+    ignorarAgendamentoId?: number | number[]
   ): Promise<Set<string>> {
+    const ignorados = new Set(
+      ignorarAgendamentoId === undefined ? [] : [ignorarAgendamentoId].flat()
+    );
     const agendamentosDoDia = await this.agendamentoRepo.listarPorProfissionalEData(
       profissionalId,
       data
     );
     return new Set(
       agendamentosDoDia
-        .filter((agendamento) => agendamento.getId() !== ignorarAgendamentoId)
+        .filter((agendamento) => !ignorados.has(agendamento.getId() ?? -1))
         .flatMap((agendamento) =>
           agendamento.getHorariosOcupados().map((horario) => horario.toString())
         )

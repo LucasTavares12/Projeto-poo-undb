@@ -179,6 +179,12 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
               <strong>{paraQuando}</strong>
             </span>
           </p>
+          {agendamento.vemJuntoCom && agendamento.vemJuntoCom.length > 0 && (
+            <p>
+              <strong>{agendamento.vemJuntoCom.map((outra) => outra.nome).join(" e ")}</strong>{" "}
+              também muda e é atendida logo depois.
+            </p>
+          )}
           <p>O horário antigo será liberado para outras pessoas.</p>
           <div className="agendamento-cliente-acoes">
             <button

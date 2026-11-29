@@ -22,6 +22,7 @@ import { InfoDaClinica } from "../../components/cliente/InfoDaClinica";
 import { useConfiguracoes } from "../../hooks/useConfiguracoes";
 import type { CodigoFormaDePagamento } from "../../services/types";
 import { DataAgenda } from "../../models/DataAgenda";
+import { FaixaHoraria } from "../../models/FaixaHoraria";
 import { Dinheiro } from "../../models/Dinheiro";
 import { Duracao } from "../../models/Duracao";
 import { Telefone } from "../../models/Telefone";
@@ -108,6 +109,15 @@ export function AgendamentoPage() {
   const [responsavelNome, setResponsavelNome] = useState("");
   const [clienteTelefone, setClienteTelefone] = useState("");
   const [formaDePagamento, setFormaDePagamento] = useState<CodigoFormaDePagamento | null>(null);
+  // Duas pessoas que vêm juntas: a segunda é atendida logo depois, com os próprios serviços.
+  const [vemAcompanhante, setVemAcompanhante] = useState(false);
+  const [acompanhanteTratamentoIds, setAcompanhanteTratamentoIds] = useState<number[]>([]);
+  const [acompanhanteNome, setAcompanhanteNome] = useState("");
+  // Serviços da segunda pessoa que contam nas consultas (nenhum quando vem sozinha).
+  const idsDoAcompanhante = useMemo(
+    () => (vemAcompanhante ? acompanhanteTratamentoIds : []),
+    [vemAcompanhante, acompanhanteTratamentoIds]
+  );
   // Só mostra os avisos de campo obrigatório depois da primeira tentativa de confirmar.
   const [tentouConfirmar, setTentouConfirmar] = useState(false);
 
@@ -165,7 +175,7 @@ export function AgendamentoPage() {
   // Quantos horários livres cada dia tem, para marcar na lista os dias sem horário.
   const consultaDias =
     profissionalId !== null && (modo !== "agendar" || tratamentoIds.length > 0)
-      ? `${profissionalId}|${tratamentoIds.join(",")}`
+      ? `${profissionalId}|${tratamentoIds.join(",")}|${idsDoAcompanhante.join(",")}`
       : null;
   const [horariosPorDia, setHorariosPorDia] = useState<{
     consulta: string;
@@ -178,7 +188,7 @@ export function AgendamentoPage() {
     }
     let cancelado = false;
     agendamentoService
-      .disponibilidadePorDia(profissionalId, tratamentoIds, DIAS_NA_LISTA)
+      .disponibilidadePorDia(profissionalId, tratamentoIds, DIAS_NA_LISTA, idsDoAcompanhante)
       .then((dias) => {
         if (!cancelado) {
           setHorariosPorDia({ consulta: consultaDias, dias });
@@ -189,7 +199,7 @@ export function AgendamentoPage() {
     return () => {
       cancelado = true;
     };
-  }, [consultaDias, profissionalId, tratamentoIds, etapa]);
+  }, [consultaDias, profissionalId, tratamentoIds, idsDoAcompanhante, etapa]);
 
   const calendario = new CalendarioDoCliente(
     HorarioDeFuncionamento.de(configuracoes?.horarioFuncionamento),
@@ -200,7 +210,7 @@ export function AgendamentoPage() {
   // No "Agendar" os horários dependem dos serviços escolhidos; no "Ver horários", não.
   const consultaHorarios =
     profissionalId !== null && data !== "" && (modo !== "agendar" || tratamentoIds.length > 0)
-      ? `${profissionalId}|${data}|${tratamentoIds.join(",")}`
+      ? `${profissionalId}|${data}|${tratamentoIds.join(",")}|${idsDoAcompanhante.join(",")}`
       : null;
 
   useEffect(() => {
@@ -211,7 +221,7 @@ export function AgendamentoPage() {
     let cancelado = false;
 
     agendamentoService
-      .disponibilidade(profissionalId, data, tratamentoIds)
+      .disponibilidade(profissionalId, data, tratamentoIds, idsDoAcompanhante)
       .then((horarios) => {
         if (cancelado) {
           return;
@@ -232,7 +242,7 @@ export function AgendamentoPage() {
     return () => {
       cancelado = true;
     };
-  }, [consultaHorarios, profissionalId, data, tratamentoIds]);
+  }, [consultaHorarios, profissionalId, data, tratamentoIds, idsDoAcompanhante]);
 
   const horariosDisponiveis =
     resultadoHorarios?.consulta === consultaHorarios ? resultadoHorarios.horarios : [];
@@ -265,9 +275,25 @@ export function AgendamentoPage() {
     [tratamentos, tratamentoIds]
   );
   // No cartão de crédito, os tratamentos com valor próprio no crédito mudam o total.
-  const valorTotal = tratamentosSelecionados.getValorTotal(formaDePagamento);
-  const valorSemCredito = tratamentosSelecionados.getValorTotal(null);
-  const duracaoTotal = tratamentosSelecionados.getDuracaoTotalMinutos();
+  const tratamentosDoAcompanhante = useMemo(
+    () =>
+      new SelecaoDeTratamentos(
+        tratamentos.filter((tratamento) => idsDoAcompanhante.includes(tratamento.id))
+      ),
+    [tratamentos, idsDoAcompanhante]
+  );
+
+  // Os serviços de cada pessoa (para o resumo do passo "Serviços").
+  const valorDoTitular = tratamentosSelecionados.getValorTotal(formaDePagamento);
+  const duracaoDoTitular = tratamentosSelecionados.getDuracaoTotalMinutos();
+  // Totais do agendamento: com duas pessoas, os valores somam e o tempo é um depois do outro.
+  const valorTotal = valorDoTitular + tratamentosDoAcompanhante.getValorTotal(formaDePagamento);
+  const valorSemCredito =
+    tratamentosSelecionados.getValorTotal(null) + tratamentosDoAcompanhante.getValorTotal(null);
+  const valorNoCredito =
+    tratamentosSelecionados.getValorTotal("CARTAO_CREDITO") +
+    tratamentosDoAcompanhante.getValorTotal("CARTAO_CREDITO");
+  const duracaoTotal = duracaoDoTitular + tratamentosDoAcompanhante.getDuracaoTotalMinutos();
 
   // Campos obrigatórios do agendamento: quem agenda (nomes e telefone), data e horário.
   const quemAgenda = new QuemAgenda(paraOutraPessoa, clienteNome, responsavelNome, clienteTelefone);
@@ -275,9 +301,19 @@ export function AgendamentoPage() {
     ...quemAgenda.erros(),
     dataHorario: data === "" || horarioInicio === null ? "Escolha a data e o horário." : null,
     formaDePagamento: formaDePagamento ? null : "Escolha como você pretende pagar.",
+    acompanhante: !vemAcompanhante
+      ? null
+      : acompanhanteNome.trim() === ""
+        ? "Informe o nome da 2ª pessoa."
+        : acompanhanteNome.trim().toLowerCase() === clienteNome.trim().toLowerCase()
+          ? "Informe um nome diferente do primeiro."
+          : null,
   };
   const dadosValidos =
-    quemAgenda.ehValido() && !errosDosDados.dataHorario && !errosDosDados.formaDePagamento;
+    quemAgenda.ehValido() &&
+    !errosDosDados.dataHorario &&
+    !errosDosDados.formaDePagamento &&
+    !errosDosDados.acompanhante;
 
   // O que foi escolhido até aqui, no formato do cartão de resumo.
   const resumoEscolhido = {
@@ -290,6 +326,14 @@ export function AgendamentoPage() {
     valor: valorTotal,
     formaDePagamento,
     valorSemCredito,
+    acompanhante: vemAcompanhante
+      ? {
+          titular: clienteNome,
+          nome: acompanhanteNome,
+          tratamentos: tratamentosDoAcompanhante.getNomes(),
+          horario: horarioInicio ? new FaixaHoraria(horarioInicio, duracaoDoTitular / 30).getFim() : null,
+        }
+      : null,
   };
 
   // Com um profissional só, ele já vem escolhido: não faz sentido mostrar a etapa de escolha.
@@ -301,7 +345,9 @@ export function AgendamentoPage() {
 
   const podeAvancar =
     (etapa === "profissional" && profissionalId !== null) ||
-    (etapa === "servico" && tratamentoIds.length > 0) ||
+    (etapa === "servico" &&
+      tratamentoIds.length > 0 &&
+      (!vemAcompanhante || acompanhanteTratamentoIds.length > 0)) ||
     (etapa === "data" && data !== "" && calendario.podeEscolher(data)) ||
     (etapa === "horarios" && horarioInicio !== null);
 
@@ -324,6 +370,9 @@ export function AgendamentoPage() {
     setResponsavelNome("");
     setClienteTelefone("");
     setFormaDePagamento(null);
+    setVemAcompanhante(false);
+    setAcompanhanteTratamentoIds([]);
+    setAcompanhanteNome("");
     setTentouConfirmar(false);
     setAgendamentoConfirmado(null);
     setErro(null);
@@ -354,16 +403,23 @@ export function AgendamentoPage() {
   /** Trocar de profissional desmarca os serviços que o novo profissional não realiza. */
   function selecionarProfissional(id: number): void {
     setProfissionalId(id);
-    setTratamentoIds((atual) =>
+    const realizaOsServicos = (atual: number[]) =>
       atual.filter((tratamentoId) => {
         const dono = tratamentos.find((tratamento) => tratamento.id === tratamentoId)?.profissionalId;
         return dono === null || dono === id;
-      })
-    );
+      });
+    setTratamentoIds(realizaOsServicos);
+    setAcompanhanteTratamentoIds(realizaOsServicos);
   }
 
   function alternarTratamento(id: number): void {
     setTratamentoIds((atual) =>
+      atual.includes(id) ? atual.filter((item) => item !== id) : [...atual, id]
+    );
+  }
+
+  function alternarTratamentoDoAcompanhante(id: number): void {
+    setAcompanhanteTratamentoIds((atual) =>
       atual.includes(id) ? atual.filter((item) => item !== id) : [...atual, id]
     );
   }
@@ -393,6 +449,9 @@ export function AgendamentoPage() {
         data,
         horarioInicio,
         formaDePagamento,
+        acompanhante: vemAcompanhante
+          ? { nome: acompanhanteNome.trim(), tratamentoIds: acompanhanteTratamentoIds }
+          : null,
       });
       setConferindo(false);
       setAgendamentoConfirmado(agendamento);
@@ -440,9 +499,22 @@ export function AgendamentoPage() {
               tratamentos={agendamentoConfirmado.tratamentos.map((tratamento) => tratamento.nome)}
               data={agendamentoConfirmado.data}
               horario={agendamentoConfirmado.horarioInicio}
-              duracaoMinutos={agendamentoConfirmado.duracaoTotalMinutos}
-              valor={agendamentoConfirmado.valorTotal}
+              duracaoMinutos={
+                agendamentoConfirmado.duracaoTotalMinutos +
+                (vemAcompanhante ? tratamentosDoAcompanhante.getDuracaoTotalMinutos() : 0)
+              }
+              valor={agendamentoConfirmado.valorTotal + (vemAcompanhante ? tratamentosDoAcompanhante.getValorTotal(agendamentoConfirmado.formaDePagamento) : 0)}
               formaDePagamento={agendamentoConfirmado.formaDePagamento}
+              acompanhante={
+                agendamentoConfirmado.vemJuntoCom && agendamentoConfirmado.vemJuntoCom.length > 0
+                  ? {
+                      titular: agendamentoConfirmado.cliente.nome,
+                      nome: agendamentoConfirmado.vemJuntoCom[0].nome,
+                      tratamentos: tratamentosDoAcompanhante.getNomes(),
+                      horario: agendamentoConfirmado.vemJuntoCom[0].horarioInicio,
+                    }
+                  : null
+              }
             />
             <p className="sucesso-dica">
               Precisa mudar o horário ou cancelar? Use "Meu Agendamento" na página inicial,
@@ -592,11 +664,52 @@ export function AgendamentoPage() {
                     {tratamentosSelecionados.getQuantidade() === 1
                       ? "1 serviço"
                       : `${tratamentosSelecionados.getQuantidade()} serviços`}{" "}
-                    · {new Duracao(duracaoTotal).formatar()}
+                    · {new Duracao(duracaoDoTitular).formatar()}
                   </span>
-                  <strong>{new Dinheiro(valorTotal).formatar()}</strong>
+                  <strong>{new Dinheiro(valorDoTitular).formatar()}</strong>
                 </p>
               )}
+
+              <div className={`vem-junto ${vemAcompanhante ? "ativo" : ""}`}>
+                <label className="vem-junto-opcao">
+                  <input
+                    type="checkbox"
+                    checked={vemAcompanhante}
+                    onChange={(evento) => {
+                      setVemAcompanhante(evento.target.checked);
+                      // Em dupla, quem agenda é a 1ª pessoa: "Para outra pessoa" não se aplica.
+                      if (evento.target.checked) {
+                        setParaOutraPessoa(false);
+                      }
+                    }}
+                  />
+                  <span>Agendar para duas pessoas</span>
+                </label>
+                <p className="vem-junto-dica">
+                  {vemAcompanhante
+                    ? "Uma é atendida logo depois da outra. Escolha abaixo os serviços da 2ª pessoa."
+                    : "Marque só se vierem duas pessoas juntas, no mesmo horário."}
+                </p>
+
+                {vemAcompanhante && (
+                  <>
+                    <h3 className="passo-secao">Serviços da 2ª pessoa</h3>
+                    <SeletorTratamentos
+                      tratamentos={tratamentosDoProfissional}
+                      selecionadosIds={acompanhanteTratamentoIds}
+                      onAlternar={alternarTratamentoDoAcompanhante}
+                    />
+                    {tratamentosDoAcompanhante.getQuantidade() > 0 && (
+                      <p className="selecao-resumo" aria-live="polite">
+                        <span>
+                          Total das duas · {new Duracao(duracaoTotal).formatar()}
+                        </span>
+                        <strong>{new Dinheiro(valorTotal).formatar()}</strong>
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
             </>
           )}
 
@@ -641,6 +754,7 @@ export function AgendamentoPage() {
                 <p className="mensagem-erro">{errosDosDados.dataHorario}</p>
               )}
               <div className="formulario-cliente">
+                {!vemAcompanhante && (
                 <fieldset className="para-quem">
                   <legend>Para quem é o atendimento?</legend>
                   <div className="para-quem-opcoes" role="radiogroup">
@@ -670,6 +784,7 @@ export function AgendamentoPage() {
                     </p>
                   )}
                 </fieldset>
+                )}
                 {paraOutraPessoa && (
                   <label className="campo-rotulo">
                     <span>
@@ -692,7 +807,11 @@ export function AgendamentoPage() {
                 )}
                 <label className="campo-rotulo">
                   <span>
-                    {paraOutraPessoa ? "Nome de quem vai ser atendido" : "Nome"}{" "}
+                    {paraOutraPessoa
+                      ? "Nome de quem vai ser atendido"
+                      : vemAcompanhante
+                        ? "Seu nome"
+                        : "Nome"}{" "}
                     <span className="campo-obrigatorio">*</span>
                   </span>
                   <input
@@ -709,6 +828,26 @@ export function AgendamentoPage() {
                     <span className="campo-erro">{errosDosDados.nome}</span>
                   )}
                 </label>
+                {vemAcompanhante && (
+                  <label className="campo-rotulo">
+                    <span>
+                      Nome da 2ª pessoa <span className="campo-obrigatorio">*</span>
+                    </span>
+                    <input
+                      type="text"
+                      className={`campo ${tentouConfirmar && errosDosDados.acompanhante ? "invalido" : ""}`}
+                      placeholder="Nome completo da 2ª pessoa"
+                      autoComplete="off"
+                      required
+                      aria-invalid={tentouConfirmar && Boolean(errosDosDados.acompanhante)}
+                      value={acompanhanteNome}
+                      onChange={(evento) => setAcompanhanteNome(evento.target.value)}
+                    />
+                    {tentouConfirmar && errosDosDados.acompanhante && (
+                      <span className="campo-erro">{errosDosDados.acompanhante}</span>
+                    )}
+                  </label>
+                )}
                 <label className="campo-rotulo">
                   <span>
                     {paraOutraPessoa ? "Seu telefone (WhatsApp)" : "Telefone"}{" "}
@@ -737,7 +876,7 @@ export function AgendamentoPage() {
                   erro={tentouConfirmar ? errosDosDados.formaDePagamento : null}
                   totais={{
                     normal: valorSemCredito,
-                    credito: tratamentosSelecionados.getValorTotal("CARTAO_CREDITO"),
+                    credito: valorNoCredito,
                   }}
                 />
                 <p className="campo-legenda">

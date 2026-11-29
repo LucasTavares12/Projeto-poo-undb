@@ -5,6 +5,16 @@ import { IconeBrilho, IconeCalendario, IconeDinheiro, IconePessoas, IconeRelogio
 import { FormaDePagamento } from "../../models/FormaDePagamento";
 import type { CodigoFormaDePagamento } from "../../services/types";
 
+/** Segunda pessoa que vem junto: atendida logo depois da primeira. */
+export interface AcompanhanteNoResumo {
+  /** Nome de quem é atendida primeiro (vazio = ainda não digitou). */
+  titular: string;
+  nome: string;
+  tratamentos: string[];
+  /** Horário em que a segunda pessoa começa (null = horário ainda não escolhido). */
+  horario: string | null;
+}
+
 interface Props {
   profissional: string;
   tratamentos: string[];
@@ -16,6 +26,8 @@ interface Props {
   formaDePagamento?: CodigoFormaDePagamento | null;
   /** Total nas outras formas de pagamento: no crédito, se for diferente, aparece para comparar. */
   valorSemCredito?: number;
+  /** Quando vêm duas pessoas: os serviços de cada uma, com o horário de cada uma. */
+  acompanhante?: AcompanhanteNoResumo | null;
 }
 
 /** Cartão com tudo o que foi escolhido: usado antes de confirmar e na tela de sucesso. */
@@ -28,6 +40,7 @@ export function ResumoAgendamento({
   valor,
   formaDePagamento,
   valorSemCredito,
+  acompanhante,
 }: Props) {
   const valorMudouNoCredito =
     formaDePagamento === "CARTAO_CREDITO" &&
@@ -53,17 +66,42 @@ export function ResumoAgendamento({
             <strong>{profissional}</strong>
           </span>
         </li>
-        <li>
-          <IconeBrilho tamanho={18} />
-          <span>
-            <small>{tratamentos.length === 1 ? "Serviço" : "Serviços"}</small>
-            <strong>{tratamentos.join(", ")}</strong>
-          </span>
-        </li>
+        {acompanhante ? (
+          <>
+            <li>
+              <IconeBrilho tamanho={18} />
+              <span>
+                <small>
+                  {acompanhante.titular.trim() || "1ª pessoa"}
+                  {horario && ` · às ${horario}`}
+                </small>
+                <strong>{tratamentos.join(", ")}</strong>
+              </span>
+            </li>
+            <li>
+              <IconeBrilho tamanho={18} />
+              <span>
+                <small>
+                  {acompanhante.nome.trim() || "2ª pessoa"}
+                  {acompanhante.horario && ` · às ${acompanhante.horario}`}
+                </small>
+                <strong>{acompanhante.tratamentos.join(", ")}</strong>
+              </span>
+            </li>
+          </>
+        ) : (
+          <li>
+            <IconeBrilho tamanho={18} />
+            <span>
+              <small>{tratamentos.length === 1 ? "Serviço" : "Serviços"}</small>
+              <strong>{tratamentos.join(", ")}</strong>
+            </span>
+          </li>
+        )}
         <li>
           <IconeRelogio tamanho={18} />
           <span>
-            <small>Duração</small>
+            <small>{acompanhante ? "Duração (as duas, uma depois da outra)" : "Duração"}</small>
             <strong>{new Duracao(duracaoMinutos).formatar()}</strong>
           </span>
         </li>

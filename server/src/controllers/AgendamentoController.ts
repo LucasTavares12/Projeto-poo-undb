@@ -52,7 +52,8 @@ export class AgendamentoController extends Controlador {
         profissionalId,
         data,
         tratamentoIds,
-        !SessaoDaRequisicao.ehDaEquipe(res)
+        !SessaoDaRequisicao.ehDaEquipe(res),
+        this.lerTratamentosDoAcompanhante(req)
       );
       res.json(horarios);
     } catch (erro) {
@@ -76,7 +77,8 @@ export class AgendamentoController extends Controlador {
           profissionalId,
           tratamentoIds,
           dias,
-          !SessaoDaRequisicao.ehDaEquipe(res)
+          !SessaoDaRequisicao.ehDaEquipe(res),
+          this.lerTratamentosDoAcompanhante(req)
         )
       );
     } catch (erro) {
@@ -121,6 +123,7 @@ export class AgendamentoController extends Controlador {
       data,
       horarioInicio,
       formaDePagamento,
+      acompanhante,
     } = req.body ?? {};
 
     if (!data) {
@@ -139,7 +142,24 @@ export class AgendamentoController extends Controlador {
       data: DataAgenda.ler(data),
       horarioInicio: new Horario(String(horarioInicio ?? "")),
       formaDePagamento: FormaDePagamento.lerOpcional(formaDePagamento),
+      acompanhante:
+        acompanhante && typeof acompanhante === "object"
+          ? {
+              nome: String(acompanhante.nome ?? ""),
+              tratamentoIds: this.lerIds(acompanhante.tratamentoIds ?? [], "Tratamento inválido."),
+            }
+          : null,
     };
+  }
+
+  /** ?acompanhanteTratamentoIds=1,2: serviços de quem vem junto (vazio = vem sozinha). */
+  private lerTratamentosDoAcompanhante(req: Request): number[] {
+    return this.lerIds(
+      String(req.query.acompanhanteTratamentoIds || "")
+        .split(",")
+        .filter((valor) => valor.length > 0),
+      "Tratamento inválido."
+    );
   }
 
   /** Página do cliente: agendamentos em aberto do telefone informado (?telefone=...). */
