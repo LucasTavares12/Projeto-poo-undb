@@ -3,7 +3,7 @@
  *
  * Grafo de fluxo resumido dos métodos testados:
  *  construtor:       [C1] sem tratamentos lança | [C2] com tratamentos
- *  somatórios:       [C3] valor, duração e slots somam todos os tratamentos
+ *  somatórios:       [C3] valor soma tudo; duração e slots seguem DuracaoDoAtendimento
  *  getHorariosOcupados: [C4] laço executa N vezes (N = slots)
  *  avancarStatus:    [C5] AGENDADO→EM_ATENDIMENTO | [C6] EM_ATENDIMENTO→FINALIZADO | [C7] FINALIZADO não muda
  *  podeSerAlteradoPeloCliente: [C8] AGENDADO e com antecedência | [C9] AGENDADO sem antecedência
@@ -76,17 +76,17 @@ describe("Agendamento construtor e somatórios", () => {
     assert.equal(a.getFinalizadoEm(), null);
   });
 
-  test("[C3] soma valor, duração e slots de todos os tratamentos", () => {
+  test("[C3] valor soma tudo; dois tratamentos duram o tempo do mais demorado", () => {
     const a = criar();
     assert.equal(a.getValorTotal(), 200.5);
-    assert.equal(a.getDuracaoTotalMinutos(), 90);
-    assert.equal(a.getQuantidadeSlots(), 3);
+    assert.equal(a.getDuracaoTotalMinutos(), 60);
+    assert.equal(a.getQuantidadeSlots(), 2);
   });
 
   test("[C4] horários ocupados seguem a quantidade de slots", () => {
     assert.deepEqual(
       criar().getHorariosOcupados().map(String),
-      ["09:00", "09:30", "10:00"]
+      ["09:00", "09:30"]
     );
   });
 });
@@ -262,7 +262,7 @@ describe("Agendamento.toJSON", () => {
     assert.equal(json.id, 100);
     assert.equal(json.data, "2026-10-22");
     assert.equal(json.valorTotal, 200.5);
-    assert.equal(json.duracaoTotalMinutos, 90);
+    assert.equal(json.duracaoTotalMinutos, 60);
     assert.equal(json.lembreteEnviadoEm, null);
     assert.equal(json.agradecimentoEnviadoEm, null);
   });

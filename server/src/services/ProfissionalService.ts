@@ -2,7 +2,6 @@ import { Profissional } from "../module/Profissional";
 import { PerfilDeAcesso } from "../module/PerfilDeAcesso";
 import { ProfissionalRepository } from "../repositories/ProfissionalRepository";
 import { ErroNaoEncontrado } from "../erros/ErroNaoEncontrado";
-import { ErroDeConflito } from "../erros/ErroDeConflito";
 
 export interface DadosProfissional {
   nome: string;
@@ -39,17 +38,10 @@ export class ProfissionalService {
     return profissional;
   }
 
+  /** Exclui o profissional junto com tudo o que está vinculado a ele (ver o repositório). */
   public async remover(id: number): Promise<void> {
     await this.buscar(id);
-    try {
-      await this.repositorio.deletar(id);
-    } catch {
-      // O banco recusa por chave estrangeira: há registros usando este profissional.
-      throw new ErroDeConflito(
-        "Não é possível excluir este profissional: existem agendamentos, tratamentos ou um " +
-          "usuário do sistema vinculados a ele."
-      );
-    }
+    await this.repositorio.deletar(id);
   }
 
   private async buscar(id: number): Promise<Profissional> {

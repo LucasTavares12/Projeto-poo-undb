@@ -93,11 +93,21 @@ export function MeusAgendamentos({ onVoltar }: Props) {
     }
   }
 
-  function aoRemarcar(anterior: Agendamento, atualizado: Agendamento): void {
+  async function aoRemarcar(anterior: Agendamento, atualizado: Agendamento): Promise<void> {
     if (busca === null) {
       return;
     }
-    setBusca(busca.comAtualizado(atualizado));
+    if (busca.doGrupo(anterior).length > 1) {
+      // As duas pessoas mudaram de horário: busca de novo para mostrar os dois horários novos.
+      try {
+        const agendamentos = await agendamentoService.listarDoCliente(busca.getTelefone());
+        setBusca(new AgendamentosDoTelefone(busca.getTelefone(), agendamentos));
+      } catch {
+        setBusca(busca.comAtualizado(atualizado));
+      }
+    } else {
+      setBusca(busca.comAtualizado(atualizado));
+    }
     setRemarcandoId(null);
     setMensagem(
       `Pronto! O agendamento de ${HorarioMarcado.de(anterior).formatar()}${new PessoasDoAgendamento(anterior).paraQuem()} ` +
@@ -110,7 +120,7 @@ export function MeusAgendamentos({ onVoltar }: Props) {
     busca !== null && pessoaEscolhida !== null && busca.pessoas().includes(pessoaEscolhida)
       ? pessoaEscolhida
       : null;
-  const visiveis = busca?.de(pessoaDoFiltro) ?? [];
+  const visiveis = busca?.cartoes(pessoaDoFiltro) ?? [];
 
   return (
     <section className="passo">
@@ -120,10 +130,8 @@ export function MeusAgendamentos({ onVoltar }: Props) {
 
       <div className="passo-corpo">
         <p className="passo-dica">
-          Precisa mudar o dia ou não vai poder comparecer? Informe o telefone usado no agendamento
-          para encontrá-lo. Você pode remarcar para outro horário livre ou cancelar até{" "}
-          {Clinica.ANTECEDENCIA_MINIMA_HORAS} horas antes do horário marcado. Se agendou para
-          outras pessoas com o seu telefone, os horários delas também aparecem aqui.
+          Informe o telefone usado no agendamento. Remarque ou cancele até{" "}
+          {Clinica.ANTECEDENCIA_MINIMA_HORAS}h antes.
         </p>
 
         <form className="busca-agendamento" onSubmit={buscar}>
@@ -179,35 +187,49 @@ export function MeusAgendamentos({ onVoltar }: Props) {
               </div>
             )}
             <div className="lista-agendamentos-cliente">
-              {visiveis.map((agendamento) => (
+              {visiveis.map((cartao) => {
+                // Em dupla, o cartão é sempre o da primeira pessoa (remarcar/cancelar usam ele).
+                const grupo = busca.doGrupo(cartao);
+                const agendamento = grupo[0];
+                const nomesDoGrupo = grupo.map((membro) => membro.cliente.nome).join(" e ");
+                return (
                 <article key={agendamento.id} className="agendamento-cliente">
-                  <ul className="agendamento-cliente-detalhes">
+                  {grupo.length > 1 && (
+                    <p className="agendamento-cliente-grupo">
+                      Atendimento em dupla: <strong>{nomesDoGrupo}</strong>, uma pessoa depois
+                      da outra. Remarcar ou cancelar vale para as duas.
+                    </p>
+                  )}
+                  {grupo.map((membro) => (
+                  <ul key={membro.id} className="agendamento-cliente-detalhes">
                     <li>
                       <IconeCalendario tamanho={16} />
                       <strong>
-                        {HorarioMarcado.de(agendamento).formatar()}
+                        {HorarioMarcado.de(membro).formatar()}
                       </strong>
                     </li>
                     <li>
-                      <IconePessoas tamanho={16} /> {agendamento.profissional.nome}
+                      <IconePessoas tamanho={16} /> {membro.profissional.nome}
                     </li>
                     {(busca.temVariasPessoas() ||
-                      new PessoasDoAgendamento(agendamento).foiMarcadoPorOutraPessoa()) && (
+                      grupo.length > 1 ||
+                      new PessoasDoAgendamento(membro).foiMarcadoPorOutraPessoa()) && (
                       <li>
                         <IconeCliente tamanho={16} /> Para{" "}
-                        <strong>{agendamento.cliente.nome}</strong>
+                        <strong>{membro.cliente.nome}</strong>
                       </li>
                     )}
                     <li>
                       <IconeBrilho tamanho={16} />
-                      {agendamento.tratamentos.map((tratamento) => tratamento.nome).join(", ")}
+                      {membro.tratamentos.map((tratamento) => tratamento.nome).join(", ")}
                     </li>
                     <li>
                       <IconeRelogio tamanho={16} />
-                      {new Duracao(agendamento.duracaoTotalMinutos).formatar()} ·{" "}
-                      {new Dinheiro(agendamento.valorTotal).formatar()}
+                      {new Duracao(membro.duracaoTotalMinutos).formatar()} ·{" "}
+                      {new Dinheiro(membro.valorTotal).formatar()}
                     </li>
                   </ul>
+                  ))}
 
                   {agendamento.podeAlterarPeloSite === false ? (
                     <p className="agendamento-cliente-aviso">
@@ -226,7 +248,10 @@ export function MeusAgendamentos({ onVoltar }: Props) {
                       <p>
                         <strong>
                           Tem certeza que deseja cancelar{" "}
-                          {new PessoasDoAgendamento(agendamento).horarioDe()}?
+                          {grupo.length > 1
+                            ? `os horários de ${nomesDoGrupo}`
+                            : new PessoasDoAgendamento(agendamento).horarioDe()}
+                          ?
                         </strong>{" "}
                         O horário será liberado
                         para outras pessoas e não dá para desfazer: se mudar de ideia, será
@@ -263,7 +288,7 @@ export function MeusAgendamentos({ onVoltar }: Props) {
                           setConfirmandoId(agendamento.id);
                         }}
                       >
-                        Cancelar
+                        Cancelar agendamento
                       </button>
                       <button
                         type="button"
@@ -276,12 +301,13 @@ export function MeusAgendamentos({ onVoltar }: Props) {
                           setRemarcandoId(agendamento.id);
                         }}
                       >
-                        <IconeCalendario tamanho={16} /> Remarcar
+                        <IconeCalendario tamanho={16} /> Remarcar agendamento
                       </button>
                     </div>
                   )}
                 </article>
-              ))}
+                );
+              })}
             </div>
           </>
         )}

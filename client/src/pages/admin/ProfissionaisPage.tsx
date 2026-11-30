@@ -193,7 +193,11 @@ export function ProfissionaisPage() {
                 <td data-rotulo="Especialidade">{profissional.especialidade}</td>
                 <td className="admin-tabela-acoes">
                   {confirmandoExclusaoId === profissional.id ? (
-                    <>
+                    <div className="admin-confirmar-exclusao">
+                      <span className="admin-aviso-exclusao">
+                        Apaga também os agendamentos, tratamentos, horários, folgas e o usuário
+                        de acesso deste profissional. Não dá para desfazer.
+                      </span>
                       <button
                         type="button"
                         className="admin-botao perigo"
@@ -208,7 +212,7 @@ export function ProfissionaisPage() {
                       >
                         Cancelar
                       </button>
-                    </>
+                    </div>
                   ) : (
                     <>
                       <button

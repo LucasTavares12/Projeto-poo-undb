@@ -30,3 +30,4 @@ export * from "./HorarioDeFuncionamento";
 export * from "./DataAgenda";
 export * from "./RelogioClinica";
 export * from "./AntecedenciaMinima";
+export * from "./DuracaoDoAtendimento";

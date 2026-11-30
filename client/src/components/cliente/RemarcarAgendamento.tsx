@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AgendamentoService } from "../../services/AgendamentoService";
 import { BloqueioAgendaService } from "../../services/BloqueioAgendaService";
 import type { Agendamento, PeriodoBloqueado } from "../../services/types";
@@ -6,6 +6,9 @@ import { DataAgenda } from "../../models/DataAgenda";
 import { SeletorData } from "./SeletorData";
 import { SeletorHorario } from "./SeletorHorario";
 import { DiasSemAtendimento } from "../../models/DiasSemAtendimento";
+import { CalendarioDoCliente } from "../../models/CalendarioDoCliente";
+import { HorarioDeFuncionamento } from "../../models/HorarioDeFuncionamento";
+import { useConfiguracoes } from "../../hooks/useConfiguracoes";
 import { HorarioMarcado } from "../../models/HorarioMarcado";
 import { PessoasDoAgendamento } from "../../models/PessoasDoAgendamento";
 
@@ -55,8 +58,13 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
   }, [profissionalId]);
 
   const diasSemAtendimento = new DiasSemAtendimento(periodosBloqueados);
-  const dataEstaBloqueada = (dia: string) => diasSemAtendimento.estaFechado(dia);
-  const bloqueada = dataEstaBloqueada(data);
+  const configuracoes = useConfiguracoes();
+  // Na remarcação, um dia sem horário livre aparece normal: a lista de horários avisa.
+  const calendario = new CalendarioDoCliente(
+    HorarioDeFuncionamento.de(configuracoes?.horarioFuncionamento),
+    diasSemAtendimento
+  );
+  const bloqueada = !calendario.podeEscolher(data);
 
   useEffect(() => {
     if (data === "" || bloqueada) {
@@ -85,7 +93,17 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
   const horarios = livres?.data === data ? livres.horarios : [];
   const horario = escolha?.data === data ? escolha.horario : null;
 
+  // Ao escolher outro dia, leva o cliente até os horários desse dia.
+  const secaoHorarios = useRef<HTMLDivElement>(null);
+  const trocouData = useRef(false);
+  useEffect(() => {
+    if (trocouData.current) {
+      secaoHorarios.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [data]);
+
   function trocarData(novaData: string): void {
+    trocouData.current = true;
     setData(novaData);
     setErro(null);
     setConfirmando(false);
@@ -119,12 +137,17 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
 
   return (
     <div className="remarcar">
-      <h4>Escolha o novo dia</h4>
-      <SeletorData data={data} onSelecionar={trocarData} estaBloqueada={dataEstaBloqueada} />
+      <h4 className="remarcar-passo">
+        <span className="remarcar-passo-numero">1</span> Escolha a nova data
+      </h4>
+      <SeletorData data={data} onSelecionar={trocarData} calendario={calendario} />
 
       {!bloqueada && data !== "" && (
-        <>
-          <h4>Escolha o novo horário</h4>
+        <div ref={secaoHorarios} className="remarcar-horarios">
+          <h4 className="remarcar-passo">
+            <span className="remarcar-passo-numero">2</span> Horários disponíveis em{" "}
+            {new DataAgenda(data).formatarPorExtenso()}
+          </h4>
           <SeletorHorario
             horarios={horarios}
             selecionado={horario}
@@ -134,7 +157,7 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
             }}
             carregando={carregando}
           />
-        </>
+        </div>
       )}
 
       {erro && <p className="mensagem-erro remarcar-erro">{erro}</p>}
@@ -156,6 +179,12 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
               <strong>{paraQuando}</strong>
             </span>
           </p>
+          {agendamento.vemJuntoCom && agendamento.vemJuntoCom.length > 0 && (
+            <p>
+              <strong>{agendamento.vemJuntoCom.map((outra) => outra.nome).join(" e ")}</strong>{" "}
+              também muda e é atendida logo depois.
+            </p>
+          )}
           <p>O horário antigo será liberado para outras pessoas.</p>
           <div className="agendamento-cliente-acoes">
             <button
@@ -173,6 +202,9 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
         </div>
       ) : (
         <div className="agendamento-cliente-acoes">
+          {horario === null && !carregando && horarios.length > 0 && (
+            <p className="passo-dica">Escolha um horário para continuar.</p>
+          )}
           <button type="button" className="botao-contorno" onClick={onDesistir}>
             Manter como está
           </button>
@@ -182,7 +214,7 @@ export function RemarcarAgendamento({ agendamento, telefone, onRemarcado, onDesi
             disabled={horario === null}
             onClick={() => setConfirmando(true)}
           >
-            Remarcar
+            {horario ? `Remarcar para ${horario}` : "Confirmar remarcação"}
           </button>
         </div>
       )}

@@ -48,4 +48,18 @@ export class PessoasDoAgendamento {
   public horarioDe(): string {
     return this.foiMarcadoPorOutraPessoa() ? `o horário de ${this.atendido()}` : "seu horário";
   }
+
+  /**
+   * Quem vem junto (atendimento em dupla), ex: "Vem junto com Ana (14:30)".
+   * null = a pessoa vem sozinha.
+   */
+  public vemJuntoCom(): string | null {
+    const outras = this.agendamento.vemJuntoCom ?? [];
+    if (outras.length === 0) {
+      return null;
+    }
+    return `Vem junto com ${outras
+      .map((outra) => `${outra.nome} (${outra.horarioInicio})`)
+      .join(" e ")}`;
+  }
 }

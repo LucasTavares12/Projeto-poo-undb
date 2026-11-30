@@ -1,3 +1,4 @@
+import { DuracaoDoAtendimento } from "./DuracaoDoAtendimento";
 import { Cliente } from "./Cliente";
 import { Pessoa } from "./Pessoa";
 import { Responsavel } from "./Responsavel";
@@ -16,6 +17,17 @@ import { ErroDeValidacao } from "../erros/ErroDeValidacao";
 export interface DetalhesDoAgendamento {
   /** Como o cliente pretende pagar (null = não informou). */
   formaDePagamento?: FormaDePagamento | null;
+  /** Grupo de pessoas que vêm juntas (id do primeiro agendamento do grupo; null = sozinha). */
+  grupoId?: number | null;
+  /** As outras pessoas do grupo, para o painel mostrar "vem junto com". */
+  vemJuntoCom?: PessoaQueVemJunto[];
+}
+
+/** Outra pessoa do mesmo grupo: atendida logo antes ou logo depois. */
+export interface PessoaQueVemJunto {
+  agendamentoId: number;
+  nome: string;
+  horarioInicio: string;
 }
 
 export class Agendamento {
@@ -59,6 +71,8 @@ export class Agendamento {
    */
   private responsavel: Responsavel | null;
   private formaDePagamento: FormaDePagamento | null;
+  private grupoId: number | null;
+  private readonly vemJuntoCom: PessoaQueVemJunto[];
 
   constructor(
     cliente: Cliente,
@@ -92,6 +106,23 @@ export class Agendamento {
     this.finalizadoEm = finalizadoEm;
     this.responsavel = responsavel;
     this.formaDePagamento = detalhes.formaDePagamento ?? null;
+    this.grupoId = detalhes.grupoId ?? null;
+    this.vemJuntoCom = detalhes.vemJuntoCom ?? [];
+  }
+
+  // ---------- Pessoas que vêm juntas ----------
+
+  /** null = a pessoa vem sozinha. */
+  public getGrupoId(): number | null {
+    return this.grupoId;
+  }
+
+  public definirGrupo(grupoId: number | null): void {
+    this.grupoId = grupoId;
+  }
+
+  public getVemJuntoCom(): PessoaQueVemJunto[] {
+    return this.vemJuntoCom;
   }
 
   public getId(): number | undefined {
@@ -160,19 +191,17 @@ export class Agendamento {
     return tratamento.getValorPara(this.formaDePagamento);
   }
 
-  /** Soma a duração (em minutos) de todos os tratamentos escolhidos. */
+  /** Duração do atendimento (em minutos), pela regra de DuracaoDoAtendimento. */
   public getDuracaoTotalMinutos(): number {
-    return this.tratamentos.reduce(
-      (total, tratamento) => total + tratamento.getDuracaoMinutos(),
-      0
+    return DuracaoDoAtendimento.calcular(
+      this.tratamentos.map((tratamento) => tratamento.getDuracaoMinutos())
     );
   }
 
-  /** Soma a quantidade de slots de 30min de todos os tratamentos escolhidos. */
+  /** Quantos slots de 30min o atendimento ocupa na agenda (mesma regra da duração). */
   public getQuantidadeSlots(): number {
-    return this.tratamentos.reduce(
-      (total, tratamento) => total + tratamento.getQuantidadeSlots(),
-      0
+    return DuracaoDoAtendimento.calcular(
+      this.tratamentos.map((tratamento) => tratamento.getQuantidadeSlots())
     );
   }
 
@@ -400,6 +429,8 @@ export class Agendamento {
       lembreteEnviadoEm: this.lembreteEnviadoEm?.toISOString() ?? null,
       agradecimentoEnviadoEm: this.agradecimentoEnviadoEm?.toISOString() ?? null,
       formaDePagamento: this.formaDePagamento,
+      grupoId: this.grupoId,
+      vemJuntoCom: this.vemJuntoCom,
     };
   }
 }

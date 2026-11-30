@@ -19,6 +19,8 @@ export interface DadosNovoAgendamento {
   horarioInicio: string; // "HH:MM"
   /** Obrigatória pela página do cliente; opcional no painel (null = não informada). */
   formaDePagamento: CodigoFormaDePagamento | null;
+  /** Segunda pessoa que vem junto, atendida logo depois (ausente = vem sozinha). */
+  acompanhante?: { nome: string; tratamentoIds: number[] } | null;
 }
 
 export class AgendamentoService extends ApiClient {
@@ -31,14 +33,34 @@ export class AgendamentoService extends ApiClient {
   public disponibilidade(
     profissionalId: number,
     data: string,
-    tratamentoIds: number[]
+    tratamentoIds: number[],
+    acompanhanteTratamentoIds: number[] = []
   ): Promise<string[]> {
     const query = new URLSearchParams({
       profissionalId: String(profissionalId),
       data,
       tratamentoIds: tratamentoIds.join(","),
+      acompanhanteTratamentoIds: acompanhanteTratamentoIds.join(","),
     });
     return this.get<string[]>(`/disponibilidade?${query.toString()}`);
+  }
+
+  /** Quantos horários livres cada um dos próximos `dias` tem (a partir de hoje). */
+  public disponibilidadePorDia(
+    profissionalId: number,
+    tratamentoIds: number[],
+    dias: number,
+    acompanhanteTratamentoIds: number[] = []
+  ): Promise<{ data: string; horarios: number }[]> {
+    const query = new URLSearchParams({
+      profissionalId: String(profissionalId),
+      tratamentoIds: tratamentoIds.join(","),
+      dias: String(dias),
+      acompanhanteTratamentoIds: acompanhanteTratamentoIds.join(","),
+    });
+    return this.get<{ data: string; horarios: number }[]>(
+      `/disponibilidade/dias?${query.toString()}`
+    );
   }
 
   public criar(dados: DadosNovoAgendamento): Promise<Agendamento> {

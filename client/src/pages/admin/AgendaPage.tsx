@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { AtendimentoEmDupla } from "../../models/AtendimentoEmDupla";
+import type { AtendimentoDoPainel } from "../../models/AtendimentoEmDupla";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AgendaService } from "../../services/AgendaService";
 import { ProfissionalService } from "../../services/ProfissionalService";
@@ -19,7 +21,7 @@ import { ModalAgendamentoManual } from "../../components/admin/ModalAgendamentoM
 import { ModalResumoAgendamento } from "../../components/admin/ModalResumoAgendamento";
 import { ModalRemarcarAgendamento } from "../../components/admin/ModalRemarcarAgendamento";
 import { useUsuarioLogado } from "../../hooks/useUsuarioLogado";
-import { IconeSetaDireita, IconeSetaEsquerda } from "../../components/Icones";
+import { IconePessoas, IconeSetaDireita, IconeSetaEsquerda } from "../../components/Icones";
 import { AgendamentosAtualizados } from "../../models/AgendamentosAtualizados";
 
 const agendaService = new AgendaService();
@@ -117,7 +119,11 @@ export function AgendaPage() {
     setDiaNoCelular(hoje.toString());
   }
 
-  const agenda = carregada?.agenda ?? null;
+  // Quem veio em dupla aparece num quadrado só.
+  const agenda = useMemo(
+    () => (carregada ? AtendimentoEmDupla.juntarNaAgenda(carregada.agenda) : null),
+    [carregada]
+  );
   const atualizando = carregada !== null && carregada.consulta !== consulta;
   const primeiro = new DataAgenda(inicio);
   const ultimo = primeiro.somarDias(6);
@@ -446,25 +452,40 @@ function Bloco({ bloco, onLivre, onAbrir }: BlocoProps) {
   const agendamento = bloco.agendamento;
   const etapa = new EtapaAgendamento(agendamento.status);
   const faixa = new FaixaHoraria(bloco.horario, bloco.slots).formatar();
-  // Atendimento de 30min tem pouca altura na grade: tudo numa linha só.
-  const curto = bloco.slots === 1;
+  const dupla = (agendamento as AtendimentoDoPainel).dupla;
+  const nomes = AtendimentoEmDupla.nomes(agendamento);
+  const servicos = dupla
+    ? dupla
+        .map(
+          (membro) =>
+            `${membro.cliente.nome}: ${membro.tratamentos.map((tratamento) => tratamento.nome).join(", ")}`
+        )
+        .join(" · ")
+    : agendamento.tratamentos.map((tratamento) => tratamento.nome).join(" · ");
+  // O quadrado tem a altura da duração: quanto menor, menos coisa aparece. Cada informação
+  // fica numa linha própria e corta com "..." (nada por cima de nada); o resto aparece ao
+  // passar o mouse e no resumo ao clicar.
+  // 30min: só a hora de início e o nome, numa linha. 1h: hora, nome e 1 linha de serviços.
+  const tamanho = bloco.slots === 1 ? "curto" : bloco.slots === 2 ? "medio" : "longo";
   return (
     <button
       type="button"
-      className={`agenda-bloco agendamento ${etapa.getClasse()} ${curto ? "curto" : ""}`}
+      className={`agenda-bloco agendamento ${etapa.getClasse()} ${tamanho}`}
       onClick={onAbrir}
-      aria-label={`${agendamento.cliente.nome}, ${faixa}, ${etapa.getNome()}. Ver detalhes`}
+      title={`${faixa} · ${nomes}${dupla ? " (em dupla)" : ""}\n${servicos}\n${etapa.getNome()}`}
+      aria-label={`${nomes}, ${faixa}, ${etapa.getNome()}. Ver detalhes`}
     >
       <span className="agenda-bloco-topo">
-        <span className="agenda-bloco-hora">{faixa}</span>
-        <span className="agenda-bloco-etapa" title={etapa.getNome()} aria-hidden="true" />
+        <span className="agenda-bloco-hora">{tamanho === "curto" ? bloco.horario : faixa}</span>
+        {dupla && (
+          <span className="agenda-bloco-dupla" aria-label="Atendimento em dupla">
+            <IconePessoas tamanho={11} />
+          </span>
+        )}
+        <span className="agenda-bloco-etapa" aria-hidden="true" />
       </span>
-      <strong className="agenda-bloco-cliente">{agendamento.cliente.nome}</strong>
-      {!curto && (
-        <span className="agenda-bloco-servicos">
-          {agendamento.tratamentos.map((tratamento) => tratamento.nome).join(" · ")}
-        </span>
-      )}
+      <strong className="agenda-bloco-cliente">{nomes}</strong>
+      {tamanho !== "curto" && <span className="agenda-bloco-servicos">{servicos}</span>}
     </button>
   );
 }

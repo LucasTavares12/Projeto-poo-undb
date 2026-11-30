@@ -187,6 +187,9 @@ export class App {
     this.app.get("/disponibilidade", this.identificarEquipe, (req, res) =>
       this.agendamentoController.disponibilidade(req, res)
     );
+    this.app.get("/disponibilidade/dias", this.identificarEquipe, (req, res) =>
+      this.agendamentoController.disponibilidadePorDia(req, res)
+    );
     // Públicas: o cliente acha e cancela o próprio agendamento pelo telefone.
     this.app.get("/meus-agendamentos", (req, res) =>
       this.agendamentoController.listarDoCliente(req, res)

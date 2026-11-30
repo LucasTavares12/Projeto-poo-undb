@@ -1,6 +1,6 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { Repositorio } from "./Repositorio";
-import { Agendamento } from "../module/Agendamento";
+import { Agendamento, PessoaQueVemJunto } from "../module/Agendamento";
 import { Cliente } from "../module/Cliente";
 import { Responsavel } from "../module/Responsavel";
 import { Profissional } from "../module/Profissional";
@@ -22,6 +22,7 @@ interface LinhaAgendamentoBase extends RowDataPacket {
   finalizado_em: Date | null;
   responsavel_nome: string | null;
   forma_pagamento: string | null;
+  grupo_id: number | null;
   cliente_id: number;
   cliente_nome: string;
   cliente_telefone: string;
@@ -29,6 +30,12 @@ interface LinhaAgendamentoBase extends RowDataPacket {
   profissional_nome: string;
   profissional_telefone: string;
   especialidade: string;
+}
+
+interface LinhaQuemVemJunto extends RowDataPacket {
+  id: number;
+  nome: string;
+  hora_inicio: string;
 }
 
 interface LinhaContagem extends RowDataPacket {
@@ -55,7 +62,7 @@ export class AgendamentoRepository extends Repositorio {
     SELECT
       a.id, a.data, a.hora_inicio, a.status, a.arquivado,
       a.lembrete_enviado_em, a.agradecimento_enviado_em, a.finalizado_em, a.responsavel_nome,
-      a.forma_pagamento,
+      a.forma_pagamento, a.grupo_id,
       c.id AS cliente_id, c.nome AS cliente_nome, c.telefone AS cliente_telefone,
       p.id AS profissional_id, p.nome AS profissional_nome, p.telefone AS profissional_telefone, p.especialidade
     FROM agendamentos a
@@ -101,6 +108,11 @@ export class AgendamentoRepository extends Repositorio {
     ALTER TABLE agendamentos ADD COLUMN responsavel_nome VARCHAR(150) NULL
   `;
 
+  // Pessoas que vêm juntas: todos os agendamentos do grupo têm o id do primeiro (null = sozinha).
+  private static readonly ADICIONAR_GRUPO = `
+    ALTER TABLE agendamentos ADD COLUMN grupo_id INT NULL, ADD INDEX idx_agendamento_grupo (grupo_id)
+  `;
+
   // Como o cliente pretende pagar (null = não informou).
   private static readonly ADICIONAR_FORMA_PAGAMENTO = `
     ALTER TABLE agendamentos ADD COLUMN forma_pagamento VARCHAR(20) NULL
@@ -121,8 +133,8 @@ export class AgendamentoRepository extends Repositorio {
     const [resultado] = await this.pool.query<ResultSetHeader>(
       `INSERT INTO agendamentos
          (cliente_id, profissional_id, data, hora_inicio, status, responsavel_nome,
-          forma_pagamento)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          forma_pagamento, grupo_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         agendamento.getCliente().getId(),
         agendamento.getProfissional().getId(),
@@ -131,6 +143,7 @@ export class AgendamentoRepository extends Repositorio {
         agendamento.getStatus(),
         agendamento.getResponsavelNome(),
         agendamento.getFormaDePagamento()?.getCodigo() ?? null,
+        agendamento.getGrupoId(),
       ]
     );
 
@@ -142,6 +155,22 @@ export class AgendamentoRepository extends Repositorio {
       throw new Error("Falha ao recuperar o agendamento recém-criado.");
     }
     return criado;
+  }
+
+  /** Liga agendamentos já gravados num grupo (pessoas que vêm juntas). */
+  public async definirGrupo(ids: number[], grupoId: number): Promise<void> {
+    await this.garantirEstrutura();
+    await this.pool.query("UPDATE agendamentos SET grupo_id = ? WHERE id IN (?)", [grupoId, ids]);
+  }
+
+  /** Todos os agendamentos de um grupo, na ordem em que as pessoas são atendidas. */
+  public async listarDoGrupo(grupoId: number): Promise<Agendamento[]> {
+    await this.garantirEstrutura();
+    const [linhas] = await this.pool.query<LinhaAgendamentoBase[]>(
+      `${AgendamentoRepository.SELECT_BASE} WHERE a.grupo_id = ? ORDER BY a.data, a.hora_inicio`,
+      [grupoId]
+    );
+    return Promise.all(linhas.map((linha) => this.montarAgendamento(linha)));
   }
 
   public async buscarPorId(id: number): Promise<Agendamento | null> {
@@ -485,6 +514,7 @@ export class AgendamentoRepository extends Repositorio {
         "forma_pagamento",
         AgendamentoRepository.ADICIONAR_FORMA_PAGAMENTO
       ),
+      this.garantirColuna("agendamentos", "grupo_id", AgendamentoRepository.ADICIONAR_GRUPO),
       this.garantirTabela(AgendamentoRepository.ACEITAR_FALTA),
       // Os tratamentos do agendamento são lidos com o valor no cartão de crédito.
       this.garantirColuna(
@@ -504,6 +534,7 @@ export class AgendamentoRepository extends Repositorio {
       linha.profissional_id
     );
     const tratamentos = await this.buscarTratamentosDoAgendamento(linha.id);
+    const vemJuntoCom = linha.grupo_id ? await this.buscarQuemVemJunto(linha) : [];
 
     return new Agendamento(
       cliente,
@@ -520,8 +551,26 @@ export class AgendamentoRepository extends Repositorio {
       linha.responsavel_nome ? new Responsavel(linha.responsavel_nome, cliente) : null,
       {
         formaDePagamento: AgendamentoRepository.lerFormaDePagamento(linha.forma_pagamento),
+        grupoId: linha.grupo_id,
+        vemJuntoCom,
       }
     );
+  }
+
+  /** As outras pessoas do grupo deste agendamento (nome e horário de cada uma). */
+  private async buscarQuemVemJunto(linha: LinhaAgendamentoBase): Promise<PessoaQueVemJunto[]> {
+    const [outras] = await this.pool.query<LinhaQuemVemJunto[]>(
+      `SELECT a.id, c.nome, a.hora_inicio
+         FROM agendamentos a JOIN clientes c ON c.id = a.cliente_id
+        WHERE a.grupo_id = ? AND a.id <> ?
+        ORDER BY a.hora_inicio`,
+      [linha.grupo_id, linha.id]
+    );
+    return outras.map((outra) => ({
+      agendamentoId: outra.id,
+      nome: outra.nome,
+      horarioInicio: outra.hora_inicio.slice(0, 5),
+    }));
   }
 
   /** Um código gravado que não exista mais vira "não informada" (nunca derruba a tela). */

@@ -1,5 +1,5 @@
 import { PessoasDoAgendamento } from "../../models/PessoasDoAgendamento";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DragEvent } from "react";
 import { AgendamentoService } from "../../services/AgendamentoService";
 import { RelatorioService } from "../../services/RelatorioService";
@@ -9,6 +9,8 @@ import { Duracao } from "../../models/Duracao";
 import { Dinheiro } from "../../models/Dinheiro";
 import { CabecalhoPagina } from "../../components/admin/CabecalhoPagina";
 import { ModalAgendamentoManual } from "../../components/admin/ModalAgendamentoManual";
+import { AtendimentoEmDupla } from "../../models/AtendimentoEmDupla";
+import type { AtendimentoDoPainel } from "../../models/AtendimentoEmDupla";
 import { ModalRemarcarAgendamento } from "../../components/admin/ModalRemarcarAgendamento";
 import { useUsuarioLogado } from "../../hooks/useUsuarioLogado";
 import {
@@ -70,7 +72,7 @@ export function KanbanPage() {
 
   const [modalAberto, setModalAberto] = useState(false);
   // Agendamento aberto na janela "Remarcar" (null = janela fechada).
-  const [remarcando, setRemarcando] = useState<Agendamento | null>(null);
+  const [remarcando, setRemarcando] = useState<AtendimentoDoPainel | null>(null);
   const fecharRemarcacao = useCallback(() => setRemarcando(null), []);
   const [mensagem, setMensagem] = useState<string | null>(null);
 
@@ -92,13 +94,18 @@ export function KanbanPage() {
   }
 
   /** O card fica na mesma coluna, já no lugar do novo dia/horário. */
-  function aoRemarcar(anterior: Agendamento, atualizado: Agendamento): void {
-    setAgendamentos((lista) =>
-      lista.map((agendamento) => (agendamento.id === atualizado.id ? atualizado : agendamento))
-    );
+  function aoRemarcar(anterior: AtendimentoDoPainel, atualizado: Agendamento): void {
+    if (anterior.dupla) {
+      // As duas pessoas mudaram de horário: busca de novo para trazer os dois horários.
+      void atualizarLista();
+    } else {
+      setAgendamentos((lista) =>
+        lista.map((agendamento) => (agendamento.id === atualizado.id ? atualizado : agendamento))
+      );
+    }
     setRemarcando(null);
     setMensagem(
-      `Agendamento de ${atualizado.cliente.nome} remarcado: ` +
+      `Agendamento de ${AtendimentoEmDupla.nomes(anterior)} remarcado: ` +
         `${HorarioMarcado.de(anterior).formatar()} → ${HorarioMarcado.de(atualizado).formatar()}.`
     );
   }
@@ -173,16 +180,19 @@ export function KanbanPage() {
   }
 
   async function mover(id: number, novoStatus: StatusAgendamento): Promise<void> {
-    const atual = agendamentos.find((agendamento) => agendamento.id === id);
+    const atual = atendimentos.find((agendamento) => agendamento.id === id);
     if (!atual || atual.status === novoStatus) {
       return;
     }
 
-    // Move o card na hora e desfaz se o servidor recusar.
+    // Move o card na hora e desfaz se o servidor recusar. Em dupla, as duas pessoas andam juntas.
     const statusAnterior = atual.status;
+    const ids = AtendimentoEmDupla.ids(atual);
     const aplicarStatus = (status: StatusAgendamento) =>
       setAgendamentos((lista) =>
-        lista.map((agendamento) => (agendamento.id === id ? { ...agendamento, status } : agendamento))
+        lista.map((agendamento) =>
+          ids.includes(agendamento.id) ? { ...agendamento, status } : agendamento
+        )
       );
 
     aplicarStatus(novoStatus);
@@ -212,7 +222,10 @@ export function KanbanPage() {
     setErro(null);
     try {
       await agendamentoService.cancelar(id);
-      setAgendamentos((lista) => lista.filter((agendamento) => agendamento.id !== id));
+      // Em dupla, o servidor cancela as duas pessoas.
+      const atendimento = atendimentos.find((agendamento) => agendamento.id === id);
+      const ids = atendimento ? AtendimentoEmDupla.ids(atendimento) : [id];
+      setAgendamentos((lista) => lista.filter((agendamento) => !ids.includes(agendamento.id)));
     } catch (erroRequisicao) {
       setErro((erroRequisicao as Error).message);
     }
@@ -290,16 +303,18 @@ export function KanbanPage() {
   }
 
   const hoje = DataAgenda.hoje().toString();
+  // Quem veio em dupla aparece num card só.
+  const atendimentos = AtendimentoEmDupla.juntar(agendamentos);
   /** Cards da coluna (as faltas ficam na coluna "Finalizados"). */
   const daColuna = (status: StatusAgendamento) =>
-    agendamentos.filter(
+    atendimentos.filter(
       (agendamento) => new EtapaAgendamento(agendamento.status).colunaDoQuadro() === status
     );
-  const naFila = agendamentos.filter((agendamento) => agendamento.status === "AGENDADO");
+  const naFila = atendimentos.filter((agendamento) => agendamento.status === "AGENDADO");
   const resumo = [
     {
       rotulo: "Hoje",
-      valor: String(agendamentos.filter((agendamento) => agendamento.data === hoje).length),
+      valor: String(atendimentos.filter((agendamento) => agendamento.data === hoje).length),
       detalhe: "agendamentos para hoje",
       icone: <IconeCalendario />,
     },
@@ -312,7 +327,7 @@ export function KanbanPage() {
     {
       rotulo: "Em atendimento",
       valor: String(
-        agendamentos.filter((agendamento) => agendamento.status === "EM_ATENDIMENTO").length
+        atendimentos.filter((agendamento) => agendamento.status === "EM_ATENDIMENTO").length
       ),
       detalhe: "acontecendo agora",
       icone: <IconeBrilho />,
@@ -544,17 +559,22 @@ export function KanbanPage() {
                         </span>
                         <span>
                           <strong>
-                            <Link
-                              to={FichaDoClienteLink.para(
-                                agendamento.cliente.telefone,
-                                agendamento.cliente.nome
-                              )}
-                              className="kanban-cartao-nome"
-                              title="Abrir a ficha do cliente"
-                              draggable={false}
-                            >
-                              {agendamento.cliente.nome}
-                            </Link>
+                            {(agendamento.dupla ?? [agendamento]).map((membro, posicao) => (
+                              <Fragment key={membro.id}>
+                                {posicao > 0 && " e "}
+                                <Link
+                                  to={FichaDoClienteLink.para(
+                                    membro.cliente.telefone,
+                                    membro.cliente.nome
+                                  )}
+                                  className="kanban-cartao-nome"
+                                  title="Abrir a ficha do cliente"
+                                  draggable={false}
+                                >
+                                  {membro.cliente.nome}
+                                </Link>
+                              </Fragment>
+                            ))}
                           </strong>
                           <span className="kanban-cartao-telefone">
                             <IconeTelefone tamanho={12} /> {agendamento.cliente.telefone}
@@ -564,6 +584,9 @@ export function KanbanPage() {
                               {new PessoasDoAgendamento(agendamento).marcadoPor()}
                             </span>
                           )}
+                          {agendamento.dupla && (
+                            <span className="vem-junto-selo">Atendimento em dupla</span>
+                          )}
                         </span>
                       </div>
 
@@ -571,10 +594,24 @@ export function KanbanPage() {
                         <li>
                           <IconePessoas tamanho={14} /> {agendamento.profissional.nome}
                         </li>
-                        <li>
-                          <IconeBrilho tamanho={14} />
-                          {agendamento.tratamentos.map((tratamento) => tratamento.nome).join(", ")}
-                        </li>
+                        {agendamento.dupla ? (
+                          agendamento.dupla.map((membro) => (
+                            <li key={membro.id}>
+                              <IconeBrilho tamanho={14} />
+                              <span>
+                                <strong>
+                                  {membro.cliente.nome} · {membro.horarioInicio}:
+                                </strong>{" "}
+                                {membro.tratamentos.map((tratamento) => tratamento.nome).join(", ")}
+                              </span>
+                            </li>
+                          ))
+                        ) : (
+                          <li>
+                            <IconeBrilho tamanho={14} />
+                            {agendamento.tratamentos.map((tratamento) => tratamento.nome).join(", ")}
+                          </li>
+                        )}
                         <li>
                           <IconeRelogio tamanho={14} />
                           {new Duracao(agendamento.duracaoTotalMinutos).formatar()}
@@ -609,7 +646,11 @@ export function KanbanPage() {
                       )}
                       {confirmandoCancelamentoId === agendamento.id ? (
                         <div className="kanban-cartao-confirmacao">
-                          <p>Cancelar este agendamento? O horário volta a ficar livre.</p>
+                          <p>
+                            {agendamento.dupla
+                              ? `Cancelar o atendimento de ${AtendimentoEmDupla.nomes(agendamento)}? Os horários voltam a ficar livres.`
+                              : "Cancelar este agendamento? O horário volta a ficar livre."}
+                          </p>
                           <div className="kanban-cartao-acoes">
                             <button
                               type="button"

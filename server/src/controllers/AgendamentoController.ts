@@ -52,9 +52,35 @@ export class AgendamentoController extends Controlador {
         profissionalId,
         data,
         tratamentoIds,
-        !SessaoDaRequisicao.ehDaEquipe(res)
+        !SessaoDaRequisicao.ehDaEquipe(res),
+        this.lerTratamentosDoAcompanhante(req)
       );
       res.json(horarios);
+    } catch (erro) {
+      this.responderErro(res, erro);
+    }
+  }
+
+  /** Quantos horários livres cada um dos próximos dias tem (?profissionalId&tratamentoIds&dias). */
+  public async disponibilidadePorDia(req: Request, res: Response): Promise<void> {
+    try {
+      const profissionalId = this.lerId(req.query.profissionalId, "Escolha um profissional.");
+      const tratamentoIds = this.lerIds(
+        String(req.query.tratamentoIds || "")
+          .split(",")
+          .filter((valor) => valor.length > 0),
+        "Tratamento inválido."
+      );
+      const dias = Number(req.query.dias) || 60;
+      res.json(
+        await this.servico.contarHorariosPorDia(
+          profissionalId,
+          tratamentoIds,
+          dias,
+          !SessaoDaRequisicao.ehDaEquipe(res),
+          this.lerTratamentosDoAcompanhante(req)
+        )
+      );
     } catch (erro) {
       this.responderErro(res, erro);
     }
@@ -97,6 +123,7 @@ export class AgendamentoController extends Controlador {
       data,
       horarioInicio,
       formaDePagamento,
+      acompanhante,
     } = req.body ?? {};
 
     if (!data) {
@@ -115,7 +142,24 @@ export class AgendamentoController extends Controlador {
       data: DataAgenda.ler(data),
       horarioInicio: new Horario(String(horarioInicio ?? "")),
       formaDePagamento: FormaDePagamento.lerOpcional(formaDePagamento),
+      acompanhante:
+        acompanhante && typeof acompanhante === "object"
+          ? {
+              nome: String(acompanhante.nome ?? ""),
+              tratamentoIds: this.lerIds(acompanhante.tratamentoIds ?? [], "Tratamento inválido."),
+            }
+          : null,
     };
+  }
+
+  /** ?acompanhanteTratamentoIds=1,2: serviços de quem vem junto (vazio = vem sozinha). */
+  private lerTratamentosDoAcompanhante(req: Request): number[] {
+    return this.lerIds(
+      String(req.query.acompanhanteTratamentoIds || "")
+        .split(",")
+        .filter((valor) => valor.length > 0),
+      "Tratamento inválido."
+    );
   }
 
   /** Página do cliente: agendamentos em aberto do telefone informado (?telefone=...). */

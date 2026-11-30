@@ -1,3 +1,5 @@
+import { Pessoa } from "../module/Pessoa";
+import { DuracaoDoAtendimento } from "../module/DuracaoDoAtendimento";
 import { Agendamento } from "../module/Agendamento";
 import { Cliente } from "../module/Cliente";
 import { Tratamento } from "../module/Tratamento";
@@ -36,6 +38,16 @@ export interface DadosNovoAgendamento {
   horarioInicio: Horario;
   /** Como o cliente pretende pagar. Obrigatória pela página do cliente; opcional no painel. */
   formaDePagamento?: FormaDePagamento | null;
+  /**
+   * Segunda pessoa que vem junto (ex: duas amigas). É atendida logo depois da primeira,
+   * com os próprios serviços, e fica no mesmo telefone de quem marcou.
+   */
+  acompanhante?: DadosDoAcompanhante | null;
+}
+
+export interface DadosDoAcompanhante {
+  nome: string;
+  tratamentoIds: number[];
 }
 
 /**
@@ -68,6 +80,10 @@ export class AgendamentoService {
     autorId: number | null = null
   ): Promise<Agendamento> {
     const novo = await this.montarNovoAgendamento(dados);
+    const acompanhante = await this.montarAcompanhante(dados, novo);
+    // As duas pessoas são atendidas em sequência: o horário precisa caber as duas.
+    const slotsNecessarios =
+      novo.getQuantidadeSlots() + (acompanhante?.getQuantidadeSlots() ?? 0);
 
     if (peloCliente && !novo.getFormaDePagamento()) {
       throw new ErroDeValidacao("Escolha a forma de pagamento.");
@@ -89,22 +105,76 @@ export class AgendamentoService {
       const horariosDisponiveis = await this.disponibilidadeService.listarHorariosDisponiveis(
         dados.profissionalId,
         dados.data,
-        novo.getQuantidadeSlots(),
+        slotsNecessarios,
         { exigirAntecedencia: peloCliente }
       );
       const horarioAindaDisponivel = horariosDisponiveis.some((horario) =>
         horario.equals(dados.horarioInicio)
       );
       if (!horarioAindaDisponivel) {
-        throw new ErroDeValidacao("Esse horário não está mais disponível. Escolha outro horário.");
+        throw new ErroDeValidacao(
+          acompanhante
+            ? "Não há tempo livre para atender as duas pessoas a partir desse horário. Escolha outro horário."
+            : "Esse horário não está mais disponível. Escolha outro horário."
+        );
       }
 
-      return this.salvarComCliente(novo);
+      const primeiro = await this.salvarComCliente(novo);
+      if (!acompanhante) {
+        return [primeiro];
+      }
+      // Grupo = id do primeiro agendamento. Se o segundo falhar, o primeiro sai também.
+      const grupoId = primeiro.getId()!;
+      try {
+        acompanhante.definirGrupo(grupoId);
+        const segundo = await this.salvarComCliente(acompanhante);
+        await this.agendamentoRepo.definirGrupo([grupoId], grupoId);
+        return [primeiro, segundo];
+      } catch (erro) {
+        await this.agendamentoRepo.deletar(grupoId);
+        throw erro;
+      }
     });
-    await this.avisar(
-      Notificacao.novoAgendamento(salvo, this.origem(peloCliente), autorId)
-    );
-    return salvo;
+
+    for (const agendamento of salvo) {
+      await this.avisar(
+        Notificacao.novoAgendamento(agendamento, this.origem(peloCliente), autorId)
+      );
+    }
+    // Relido do banco para já vir com "vem junto com" preenchido.
+    return (await this.agendamentoRepo.buscarPorId(salvo[0].getId()!)) ?? salvo[0];
+  }
+
+  /**
+   * Monta o agendamento da segunda pessoa (null = vem sozinha): começa quando o da primeira
+   * termina, no mesmo telefone, marcado por quem fez o agendamento.
+   */
+  private async montarAcompanhante(
+    dados: DadosNovoAgendamento,
+    primeiro: Agendamento
+  ): Promise<Agendamento | null> {
+    if (!dados.acompanhante) {
+      return null;
+    }
+    const nome = String(dados.acompanhante.nome ?? "").trim();
+    if (!nome) {
+      throw new ErroDeValidacao("Informe o nome da pessoa que vem junto.");
+    }
+    if (Pessoa.normalizarNome(nome) === Pessoa.normalizarNome(primeiro.getCliente().getNome())) {
+      throw new ErroDeValidacao("A pessoa que vem junto precisa ter um nome diferente.");
+    }
+    if (dados.acompanhante.tratamentoIds.length === 0) {
+      throw new ErroDeValidacao(`Escolha os serviços de ${nome}.`);
+    }
+    const quemMarcou = dados.responsavelNome?.trim() || primeiro.getCliente().getNome();
+    return this.montarNovoAgendamento({
+      ...dados,
+      clienteNome: nome,
+      responsavelNome: quemMarcou,
+      tratamentoIds: dados.acompanhante.tratamentoIds,
+      horarioInicio: dados.horarioInicio.somarSlots(primeiro.getQuantidadeSlots()),
+      acompanhante: null,
+    });
   }
 
   /** Valida os dados e monta o agendamento (ainda sem salvar nada no banco). */
@@ -160,6 +230,7 @@ export class AgendamentoService {
     );
     agendamento.definirResponsavel(novo.getResponsavelNome());
     agendamento.definirFormaDePagamento(novo.getFormaDePagamento());
+    agendamento.definirGrupo(novo.getGrupoId());
     return this.agendamentoRepo.salvar(agendamento);
   }
 
@@ -186,8 +257,12 @@ export class AgendamentoService {
     profissionalDoUsuario: number | null = null
   ): Promise<Agendamento> {
     const agendamento = await this.buscarVisivel(id, profissionalDoUsuario);
+    // Em dupla, o pagamento é um só: vale para as duas pessoas.
+    for (const membro of await this.todosDoGrupo(agendamento)) {
+      membro.definirFormaDePagamento(forma);
+      await this.agendamentoRepo.salvarFormaDePagamento(membro);
+    }
     agendamento.definirFormaDePagamento(forma);
-    await this.agendamentoRepo.salvarFormaDePagamento(agendamento);
     return agendamento;
   }
 
@@ -248,16 +323,66 @@ export class AgendamentoService {
     profissionalId: number,
     data: Date,
     tratamentoIds: number[],
-    peloCliente = false
+    peloCliente = false,
+    acompanhanteTratamentoIds: number[] = []
   ): Promise<Horario[]> {
-    const tratamentos = await this.buscarTratamentos(tratamentoIds);
-    // Sem tratamento escolhido ("Ver horários" da página inicial), mostra os horários de 30min livres.
-    const quantidadeSlots = Math.max(1, this.somarSlots(tratamentos));
+    const quantidadeSlots = await this.slotsDaConsulta(tratamentoIds, acompanhanteTratamentoIds);
     return this.disponibilidadeService.listarHorariosDisponiveis(
       profissionalId,
       data,
       quantidadeSlots,
       { exigirAntecedencia: peloCliente }
+    );
+  }
+
+  /**
+   * Slots seguidos que a consulta de horários precisa: os serviços da pessoa e, se vier
+   * mais alguém junto, os dela em seguida. Sem serviço escolhido ("Ver horários"), 30min.
+   */
+  private async slotsDaConsulta(
+    tratamentoIds: number[],
+    acompanhanteTratamentoIds: number[]
+  ): Promise<number> {
+    const [tratamentos, doAcompanhante] = await Promise.all([
+      this.buscarTratamentos(tratamentoIds),
+      this.buscarTratamentos(acompanhanteTratamentoIds),
+    ]);
+    return Math.max(1, this.somarSlots(tratamentos)) + this.somarSlots(doAcompanhante);
+  }
+
+  /** Até quantos dias à frente a lista de datas do cliente consulta de uma vez. */
+  public static readonly MAXIMO_DIAS_CONSULTADOS = 90;
+
+  /**
+   * Lista de datas da página do cliente: quantos horários livres cada dia tem, a partir de
+   * hoje, para os tratamentos escolhidos. Dia com 0 aparece como "sem horários" (ou fechado).
+   */
+  public async contarHorariosPorDia(
+    profissionalId: number,
+    tratamentoIds: number[],
+    dias: number,
+    peloCliente = false,
+    acompanhanteTratamentoIds: number[] = []
+  ): Promise<{ data: string; horarios: number }[]> {
+    const quantidadeSlots = await this.slotsDaConsulta(tratamentoIds, acompanhanteTratamentoIds);
+    const hoje = DataAgenda.ler(RelogioClinica.hoje());
+    const total = Math.min(Math.max(1, dias), AgendamentoService.MAXIMO_DIAS_CONSULTADOS);
+    const datas = Array.from(
+      { length: total },
+      (_, indice) => new Date(hoje.getTime() + indice * 24 * 60 * 60 * 1000)
+    );
+    return Promise.all(
+      datas.map(async (data) => ({
+        data: DataAgenda.paraTexto(data),
+        horarios: (
+          await this.disponibilidadeService.listarHorariosDisponiveis(
+            profissionalId,
+            data,
+            quantidadeSlots,
+            { exigirAntecedencia: peloCliente }
+          )
+        ).length,
+      }))
     );
   }
 
@@ -269,8 +394,12 @@ export class AgendamentoService {
   ): Promise<Agendamento> {
     const agendamento = await this.buscarVisivel(id, profissionalDoUsuario);
 
+    // Atendimento em dupla anda junto no Kanban: as duas pessoas mudam de etapa.
+    for (const membro of await this.todosDoGrupo(agendamento)) {
+      membro.moverPara(novoStatus);
+      await this.agendamentoRepo.salvarStatus(membro);
+    }
     agendamento.moverPara(novoStatus);
-    await this.agendamentoRepo.salvarStatus(agendamento);
     return agendamento;
   }
 
@@ -291,8 +420,11 @@ export class AgendamentoService {
       );
     }
 
-    await this.agendamentoRepo.deletar(id);
-    await this.avisar(Notificacao.cancelado(agendamento, OrigemDaAcao.EQUIPE, autorId));
+    // Atendimento em dupla: cancela as duas pessoas.
+    for (const membro of await this.grupoDe(agendamento)) {
+      await this.agendamentoRepo.deletar(membro.getId()!);
+      await this.avisar(Notificacao.cancelado(membro, OrigemDaAcao.EQUIPE, autorId));
+    }
   }
 
   /**
@@ -318,12 +450,16 @@ export class AgendamentoService {
         "Este agendamento já está em atendimento ou foi finalizado e não pode mais ser cancelado."
       );
     }
-    if (!agendamento.podeSerAlteradoPeloCliente()) {
+    // Pessoas que vêm juntas cancelam juntas.
+    const grupo = await this.grupoDe(agendamento);
+    if (grupo.some((membro) => !membro.podeSerAlteradoPeloCliente())) {
       throw new ErroDeValidacao(AntecedenciaMinima.mensagemParaAlterar());
     }
 
-    await this.agendamentoRepo.deletar(id);
-    await this.avisar(Notificacao.cancelado(agendamento, OrigemDaAcao.CLIENTE, null));
+    for (const membro of grupo) {
+      await this.agendamentoRepo.deletar(membro.getId()!);
+      await this.avisar(Notificacao.cancelado(membro, OrigemDaAcao.CLIENTE, null));
+    }
   }
 
   /**
@@ -348,7 +484,7 @@ export class AgendamentoService {
     profissionalDoUsuario: number | null = null
   ): Promise<Horario[]> {
     const agendamento = await this.buscarVisivel(id, profissionalDoUsuario);
-    return this.horariosLivresParaRemarcar(agendamento, data, false);
+    return this.horariosLivresParaRemarcar(await this.grupoDe(agendamento), data, false);
   }
 
   /** Página do cliente: o mesmo, confirmando pelo telefone usado ao agendar. */
@@ -358,7 +494,7 @@ export class AgendamentoService {
     data: Date
   ): Promise<Horario[]> {
     const agendamento = await this.buscarDoCliente(id, telefone);
-    return this.horariosLivresParaRemarcar(agendamento, data, true);
+    return this.horariosLivresParaRemarcar(await this.grupoDe(agendamento), data, true);
   }
 
   /** Painel: muda o dia/horário de um agendamento (botão "Remarcar" do Kanban). */
@@ -369,8 +505,9 @@ export class AgendamentoService {
     profissionalDoUsuario: number | null = null,
     autorId: number | null = null
   ): Promise<Agendamento> {
+    // Atendimento em dupla é remarcado junto, uma pessoa depois da outra.
     const agendamento = await this.buscarVisivel(id, profissionalDoUsuario);
-    return this.aplicarRemarcacao(agendamento, data, horario, false, autorId);
+    return this.aplicarRemarcacao(await this.grupoDe(agendamento), data, horario, false, autorId);
   }
 
   /**
@@ -383,27 +520,51 @@ export class AgendamentoService {
     data: Date,
     horario: Horario
   ): Promise<Agendamento> {
+    // Pelo site, pessoas que vêm juntas são remarcadas juntas, em sequência.
     const agendamento = await this.buscarDoCliente(id, telefone);
-    return this.aplicarRemarcacao(agendamento, data, horario, true, null);
+    return this.aplicarRemarcacao(await this.grupoDe(agendamento), data, horario, true, null);
+  }
+
+  /** Todas as pessoas do grupo (em qualquer etapa); quem vem sozinha = só ela. */
+  private async todosDoGrupo(agendamento: Agendamento): Promise<Agendamento[]> {
+    const grupoId = agendamento.getGrupoId();
+    return grupoId === null ? [agendamento] : this.agendamentoRepo.listarDoGrupo(grupoId);
   }
 
   /**
-   * Horários em que o agendamento pode passar a começar na `data`: a agenda liberada do
-   * profissional, sem folga/feriado, sem esbarrar em outros agendamentos e com espaço para
-   * todos os tratamentos. O horário que ele já ocupa conta como livre para ele mesmo.
+   * Pessoas que vêm juntas (mesmo grupo), na ordem de atendimento, que ainda dá para mudar.
+   * Quem vem sozinha = só ela.
+   */
+  private async grupoDe(agendamento: Agendamento): Promise<Agendamento[]> {
+    const grupoId = agendamento.getGrupoId();
+    if (grupoId === null) {
+      return [agendamento];
+    }
+    const grupo = (await this.agendamentoRepo.listarDoGrupo(grupoId)).filter((membro) =>
+      membro.podeSerCancelado()
+    );
+    return grupo.some((membro) => membro.getId() === agendamento.getId()) ? grupo : [agendamento];
+  }
+
+  /**
+   * Horários em que o grupo (uma pessoa, ou as que vêm juntas) pode passar a começar na
+   * `data`: a agenda liberada do profissional, sem folga/feriado, sem esbarrar em outros
+   * agendamentos e com espaço para todos os tratamentos de todas, uma depois da outra.
+   * Os horários que elas já ocupam contam como livres para elas mesmas.
    */
   private async horariosLivresParaRemarcar(
-    agendamento: Agendamento,
+    grupo: Agendamento[],
     data: Date,
     peloCliente: boolean
   ): Promise<Horario[]> {
-    if (!agendamento.podeSerRemarcado()) {
+    const primeiro = grupo[0];
+    if (grupo.some((membro) => !membro.podeSerRemarcado())) {
       throw new ErroDeValidacao(
         "Este agendamento já está em atendimento ou foi finalizado e não pode mais ser remarcado."
       );
     }
     // Pelo site, o horário atual também precisa estar a mais de 2h para poder mudar.
-    if (peloCliente && !agendamento.podeSerAlteradoPeloCliente()) {
+    if (peloCliente && grupo.some((membro) => !membro.podeSerAlteradoPeloCliente())) {
       throw new ErroDeValidacao(AntecedenciaMinima.mensagemParaAlterar());
     }
     if (DataAgenda.paraTexto(data) < RelogioClinica.hoje()) {
@@ -411,35 +572,45 @@ export class AgendamentoService {
     }
 
     const horarios = await this.disponibilidadeService.listarHorariosDisponiveis(
-      agendamento.getProfissional().getId()!,
+      primeiro.getProfissional().getId()!,
       data,
-      agendamento.getQuantidadeSlots(),
-      { ignorarAgendamentoId: agendamento.getId(), exigirAntecedencia: peloCliente }
+      grupo.reduce((total, membro) => total + membro.getQuantidadeSlots(), 0),
+      {
+        ignorarAgendamentoId: grupo.map((membro) => membro.getId()!),
+        exigirAntecedencia: peloCliente,
+      }
     );
     // O horário atual não é opção: remarcar para ele não mudaria nada.
-    return horarios.filter((horario) => !agendamento.estaMarcadoEm(data, horario));
+    return horarios.filter((horario) => !primeiro.estaMarcadoEm(data, horario));
   }
 
+  /**
+   * Muda o dia/horário do grupo: a primeira pessoa começa em `horario` e cada uma das
+   * seguintes logo que a anterior termina. Devolve o agendamento da primeira.
+   */
   private async aplicarRemarcacao(
-    agendamento: Agendamento,
+    grupo: Agendamento[],
     data: Date,
     horario: Horario,
     peloCliente: boolean,
     autorId: number | null
   ): Promise<Agendamento> {
-    if (agendamento.estaMarcadoEm(data, horario)) {
+    const primeiro = grupo[0];
+    if (primeiro.estaMarcadoEm(data, horario)) {
       throw new ErroDeValidacao("O agendamento já está marcado nesse dia e horário.");
     }
-    if (peloCliente && !agendamento.podeSerAlteradoPeloCliente()) {
+    if (peloCliente && grupo.some((membro) => !membro.podeSerAlteradoPeloCliente())) {
       throw new ErroDeValidacao(AntecedenciaMinima.mensagemParaAlterar());
     }
     if (peloCliente && !AntecedenciaMinima.permite(data, horario)) {
       throw new ErroDeValidacao(AntecedenciaMinima.mensagemParaAgendar());
     }
 
-    const profissional = agendamento.getProfissional();
-    const dataAnterior = agendamento.getData();
-    const horarioAnterior = agendamento.getHorarioInicio();
+    const profissional = primeiro.getProfissional();
+    const anteriores = grupo.map((membro) => ({
+      data: membro.getData(),
+      horario: membro.getHorarioInicio(),
+    }));
 
     // Mesma trava do agendamento novo: conferir e gravar sem ninguém ocupar o horário no meio.
     await this.trava.executar(profissional.getId()!, async () => {
@@ -449,24 +620,33 @@ export class AgendamentoService {
         );
       }
 
-      const livres = await this.horariosLivresParaRemarcar(agendamento, data, peloCliente);
+      const livres = await this.horariosLivresParaRemarcar(grupo, data, peloCliente);
       if (!livres.some((livre) => livre.equals(horario))) {
         throw new ErroDeValidacao("Esse horário não está disponível. Escolha outro horário.");
       }
 
-      agendamento.remarcar(data, horario);
-      await this.agendamentoRepo.atualizarDataHorario(agendamento);
+      // Uma depois da outra: cada pessoa começa quando a anterior termina.
+      let inicio = horario;
+      for (const membro of grupo) {
+        if (!membro.estaMarcadoEm(data, inicio)) {
+          membro.remarcar(data, inicio);
+          await this.agendamentoRepo.atualizarDataHorario(membro);
+        }
+        inicio = inicio.somarSlots(membro.getQuantidadeSlots());
+      }
     });
-    await this.avisar(
-      Notificacao.remarcado(
-        agendamento,
-        dataAnterior,
-        horarioAnterior,
-        this.origem(peloCliente),
-        autorId
-      )
-    );
-    return agendamento;
+    for (const [indice, membro] of grupo.entries()) {
+      await this.avisar(
+        Notificacao.remarcado(
+          membro,
+          anteriores[indice].data,
+          anteriores[indice].horario,
+          this.origem(peloCliente),
+          autorId
+        )
+      );
+    }
+    return primeiro;
   }
 
   private origem(peloCliente: boolean): OrigemDaAcao {
@@ -517,8 +697,11 @@ export class AgendamentoService {
   }
 
   /** Quantos slots de 30min seguidos o conjunto de tratamentos ocupa na agenda. */
+  /** Slots que os tratamentos ocupam juntos (regra de DuracaoDoAtendimento). */
   private somarSlots(tratamentos: Tratamento[]): number {
-    return tratamentos.reduce((total, tratamento) => total + tratamento.getQuantidadeSlots(), 0);
+    return DuracaoDoAtendimento.calcular(
+      tratamentos.map((tratamento) => tratamento.getQuantidadeSlots())
+    );
   }
 
   private async buscarTratamentos(ids: number[]): Promise<Tratamento[]> {

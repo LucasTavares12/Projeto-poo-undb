@@ -1,16 +1,17 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { DataAgenda } from "../../models/DataAgenda";
+import { CalendarioDoCliente } from "../../models/CalendarioDoCliente";
 import { IconeSetaBaixo, IconeSetaCima } from "../Icones";
 
 interface Props {
   data: string;
   onSelecionar: (data: string) => void;
-  /** Dias em que o profissional não atende (folga, férias, feriado). */
-  estaBloqueada: (data: string) => boolean;
+  /** Situação de cada dia: disponível, fechado, sem atendimento ou sem horários. */
+  calendario: CalendarioDoCliente;
 }
 
-/** Quantos dias aparecem na lista (a partir de hoje). */
-const DIAS_NA_LISTA = 60;
+/** Quantos dias do calendário a lista cobre (a partir de hoje). */
+export const DIAS_NA_LISTA = 60;
 
 /** Quanto a lista anda ao tocar numa setinha (px). */
 const PASSO_DA_SETA = 220;
@@ -20,8 +21,9 @@ const PASSO_DA_SETA = 220;
  * rola para cima/para baixo e toca no dia. As setinhas mostram que há mais datas e também
  * rolam a lista.
  */
-export function SeletorData({ data, onSelecionar, estaBloqueada }: Props) {
+export function SeletorData({ data, onSelecionar, calendario }: Props) {
   const hoje = DataAgenda.hoje();
+  // Todos os dias aparecem; os fechados ou sem horários ficam diferentes e mostram um aviso.
   const dias = Array.from({ length: DIAS_NA_LISTA }, (_, indice) => hoje.somarDias(indice));
 
   const lista = useRef<HTMLDivElement>(null);
@@ -75,7 +77,8 @@ export function SeletorData({ data, onSelecionar, estaBloqueada }: Props) {
         >
           {dias.map((dia, indice) => {
             const selecionado = dia.toString() === data;
-            const fechado = estaBloqueada(dia.toString());
+            const situacao = calendario.situacao(dia.toString());
+            const indisponivel = CalendarioDoCliente.etiqueta(situacao);
             const comecaMes = indice === 0 || dia.getDia() === 1;
             const etiqueta = indice === 0 ? "Hoje" : indice === 1 ? "Amanhã" : null;
             return (
@@ -83,11 +86,11 @@ export function SeletorData({ data, onSelecionar, estaBloqueada }: Props) {
                 {comecaMes && <p className="lista-dias-mes">{dia.getNomeDoMes()}</p>}
                 <button
                   type="button"
-                  className={`dia-lista ${selecionado ? "selecionado" : ""} ${fechado ? "fechado" : ""}`}
+                  className={`dia-lista ${selecionado ? "selecionado" : ""} ${
+                    indisponivel ? `indisponivel ${situacao}` : ""
+                  }`}
                   aria-pressed={selecionado}
-                  aria-label={`${dia.formatarPorExtenso()}${fechado ? " (sem atendimento)" : ""}`}
-                  disabled={fechado}
-                  title={fechado ? "Sem atendimento neste dia" : undefined}
+                  aria-label={`${dia.formatarPorExtenso()}${indisponivel ? ` (${indisponivel})` : ""}`}
                   onClick={() => onSelecionar(dia.toString())}
                 >
                   <span className="dia-lista-numero">
@@ -95,8 +98,10 @@ export function SeletorData({ data, onSelecionar, estaBloqueada }: Props) {
                     <small>{dia.getMesCurto()}</small>
                   </span>
                   <span className="dia-lista-semana">{dia.getDiaDaSemana()}</span>
-                  {fechado ? (
-                    <span className="dia-lista-etiqueta fechado">Fechado</span>
+                  {indisponivel ? (
+                    <span className={`dia-lista-etiqueta indisponivel ${situacao}`}>
+                      {indisponivel}
+                    </span>
                   ) : (
                     etiqueta && <span className="dia-lista-etiqueta">{etiqueta}</span>
                   )}
@@ -119,10 +124,10 @@ export function SeletorData({ data, onSelecionar, estaBloqueada }: Props) {
       <p className="lista-dias-dica">Role para cima ou para baixo para ver mais datas.</p>
 
       {data !== "" &&
-        (estaBloqueada(data) ? (
+        (!calendario.podeEscolher(data) ? (
           <p className="data-fechada" role="alert">
-            Não há atendimento em <strong>{new DataAgenda(data).formatarPorExtenso()}</strong>.
-            Escolha outro dia.
+            <strong>{new DataAgenda(data).formatarPorExtenso()}:</strong>{" "}
+            {CalendarioDoCliente.aviso(calendario.situacao(data))} Escolha outra data.
           </p>
         ) : (
           <p className="data-escolhida">

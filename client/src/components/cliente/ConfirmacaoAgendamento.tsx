@@ -75,6 +75,12 @@ export function ConfirmacaoAgendamento({
                 <dd>{dados.responsavelNome}</dd>
               </div>
             )}
+            {resumo.acompanhante && (
+              <div>
+                <dt>2ª pessoa</dt>
+                <dd>{resumo.acompanhante.nome}</dd>
+              </div>
+            )}
             <div>
               <dt>{paraOutraPessoa ? "Seu telefone" : "Telefone"}</dt>
               <dd>{dados.clienteTelefone}</dd>
