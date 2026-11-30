@@ -305,13 +305,11 @@ Quando terminar de subir, acesse o site em `http://localhost:8090`.
 
 A API (server) roda na porta 3000 e é usada pelo site por trás dos panos. Ela não tem página inicial, então abrir `http://localhost:3000` no navegador mostra "Cannot GET /". Isso é normal e indica que o server está no ar.
 
-Para conferir que os três serviços estão ativos, use:
+Para conferir que os serviços estão ativos, use:
 
 ```bash
 docker compose ps
 ```
-
-Para rodar em segundo plano (sem prender o terminal), use `docker compose up -d`.
 
 Para desligar tudo, mantendo os dados do banco:
 
@@ -319,19 +317,9 @@ Para desligar tudo, mantendo os dados do banco:
 docker compose down
 ```
 
-Atenção: `docker compose down -v` também apaga os dados do banco.
+Atenção: adicionar `-v` ao `down` também apaga os dados do banco.
 
-O banco é criado com as tabelas do arquivo `server/database/schema.sql`, mas começa sem registros. Os dados (profissionais, tratamentos, horários) precisam ser cadastrados pelo sistema.
-
-Testado com `docker compose up --build`: o banco (MySQL), o server e o client sobem juntos, e o site abre em `http://localhost:8090`.
-
-
-| Serviço | Função | Porta no computador |
-|---|---|---|
-| `db` | Banco de dados MySQL | não exposta |
-| `server` | API (Node.js), usada pelo site | 3000 |
-| `client` | Site (React + nginx) | 8090 |
-
+O banco é criado com as tabelas do arquivo `server/database/projetopoo_completo.sql`, mas começa sem registros. Cada pessoa cadastra os seus próprios dados (profissionais, tratamentos, horários) pelo sistema, e eles ficam guardados no computador dela.
 
 
 ### Integração Contínua (CI)
