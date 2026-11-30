@@ -261,7 +261,9 @@ Nesta seção explica como rodar o sistema e como o código é conferido automat
 
 ### Como rodar o server com Docker
 
-Para rodar, é preciso ter o Docker Desktop instalado e aberto. Depois, no terminal:
+### Pré-requisitos
+- **Docker Desktop** instalado e aberto (ou Docker Engine + Docker Compose no Linux).
+- **Usuários Windows:** É necessário ter o **WSL 2 (Windows Subsystem for Linux)** instalado e atualizado (execute `wsl --install` no PowerShell como administrador) para que o Docker Desktop execute os containers.
 
 ```bash
 cd server
@@ -320,6 +322,9 @@ docker compose down
 Atenção: `docker compose down -v` também apaga os dados do banco.
 
 O banco é criado com as tabelas do arquivo `server/database/schema.sql`, mas começa sem registros. Os dados (profissionais, tratamentos, horários) precisam ser cadastrados pelo sistema.
+
+Testado com `docker compose up --build`: o banco (MySQL), o server e o client sobem juntos, e o site abre em `http://localhost:8090`.
+
 
 | Serviço | Função | Porta no computador |
 |---|---|---|
